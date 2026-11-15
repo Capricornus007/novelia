@@ -2,6 +2,8 @@
 
 package cc.novelia.app.ui.account
 
+import cc.novelia.app.ui.theme.wallpaperCardColor
+
 import cc.novelia.app.data.community.ForumRules
 import cc.novelia.app.ui.community.rememberForumCommentTime
 
@@ -44,7 +46,7 @@ import cc.novelia.app.ui.components.base.Screen
 import cc.novelia.app.ui.components.base.displayDate
 import cc.novelia.app.ui.components.base.FilterPanelExpandIcon
 import cc.novelia.app.ui.components.base.StaticMenuPosition
-import cc.novelia.app.ui.feedback.MidoriCompanion
+import cc.novelia.app.ui.feedback.StickerCompanion
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.LocalEInkMode
@@ -84,7 +86,7 @@ import cc.novelia.app.ui.i18n.Text
         }
     }
     Surface(modifier.fillMaxWidth().testTag("profile-account-card"), shape = appRoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow, border = profileCardBorder()) {
+        color = wallpaperCardColor(MaterialTheme.colorScheme.surfaceContainerLow), border = profileCardBorder()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -100,11 +102,11 @@ import cc.novelia.app.ui.i18n.Text
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("登录 / 注册") }
                 }
                 if(compact) Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MidoriCompanion(Modifier.size(88.dp), visible = companionVisible)
+                    StickerCompanion(Modifier.size(88.dp), visible = companionVisible)
                     accountActions()
                 } else Column(horizontalAlignment = Alignment.End) {
                     accountActions()
-                    MidoriCompanion(Modifier.size(96.dp), visible = companionVisible)
+                    StickerCompanion(Modifier.size(96.dp), visible = companionVisible)
                 }
             }
             if(profile == null && separateLogin) AppFilledTonalButton(onClick = onLogin,

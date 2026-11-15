@@ -8,9 +8,6 @@ import android.os.BatteryManager
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
-import cc.novelia.app.ui.i18n.Text
-import cc.novelia.app.ui.i18n.localizedClickable
-import cc.novelia.app.ui.i18n.localizedSemantics
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +32,9 @@ import java.util.Date
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import cc.novelia.app.ui.i18n.Text
+import cc.novelia.app.ui.i18n.localizedClickable
+import cc.novelia.app.ui.i18n.localizedSemantics
 
 /** 内容顺序属于阅读偏好；分行数仅随宽度、字体及配置改变，不随时间和进度改变。 */
 @Composable internal fun ReaderReadingStatusBar(
@@ -68,14 +68,16 @@ import kotlinx.coroutines.isActive
                             else {
                                 val total = state.pageCount.coerceAtLeast(1)
                                 val current = (state.pageIndex + 1).coerceIn(1, total)
-                                StatusText("$current / $total", foreground, cell.testTag("reader-page-counter").localizedSemantics { l ->
-                                    contentDescription = l("本章第${current}页，共${total}页")
+                                val last = (state.pageIndex + state.visiblePageCount).coerceIn(current, total)
+                                val range = if(current == last) "$current" else "$current–$last"
+                                StatusText("$range / $total", foreground, cell.testTag("reader-page-counter").localizedSemantics { l ->
+                                    contentDescription = l("本章第${range}页，共${total}页")
                                 }, align)
                             }
                         "progress" -> {
                             val percent = if(settings.staticPagination) {
                                 val total = state.pageCount.coerceAtLeast(1)
-                                ((state.pageIndex + 1).coerceIn(1, total).toLong() * 100 / total).toInt()
+                                ((state.pageIndex + state.visiblePageCount).coerceIn(1, total).toLong() * 100 / total).toInt()
                             } else (state.progress.safeFraction() * 100).toInt()
                             StatusText(if(settings.staticPagination && !state.pageReady) "本章 —" else "本章 $percent%",
                                 foreground, cell.testTag("reader-chapter-progress"), align)

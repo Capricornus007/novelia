@@ -8,7 +8,7 @@
 
 请使用仓库 Security 页中的 **Report a vulnerability** 私密报告：
 
-https://github.com/nobYoQ/novelia/security/advisories/new
+https://github.com/Capricornus007/novelia/security/advisories/new
 
 此入口需要维护者在 GitHub 设置中开启 Private vulnerability reporting。若入口不可用，请先提交只包含“请求建立私密安全联系渠道”的 Issue，不要公开漏洞细节、攻击代码、私密文件或个人信息。维护者应先建立私密渠道再接收细节。
 

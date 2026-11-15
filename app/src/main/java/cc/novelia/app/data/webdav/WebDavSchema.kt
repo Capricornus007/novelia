@@ -24,15 +24,19 @@ internal object WebDavSchema {
         "indent", "indentSize", "theme", "secondaryAlpha", "underline", "speechRate", "speechMinutes", "traditional", "speechLanguage",
         "toolbarTransparency", "paragraphSpacing", "showScrollPageButtons", "showProgressBar", "showReadingStatusBar", "speechContinueChapters", "customColors",
         "horizontalMargin", "verticalMargin", "autoReadSpeed", "autoReadIntervalSeconds", "textReplacements", "textReplacementsEnabled", "readingStatusItems",
-        "showEpubRuby", "epubFootnotePopup", "showEpubStyles", "rowShowPartialLines")
+        "showEpubRuby", "epubFootnotePopup", "showEpubStyles", "rowShowPartialLines", "letterSpacing", "nightPreset", "typographyDp")
     // fontFamily/customFont 依赖本机字体文件，两种同步模式均保留接收端的字体选择。
     val deviceReaderFields = setOf("keepScreenOn", "volumeKeys", "paged", "eInkMode", "monochrome", "scrollPageTurn",
         "horizontalPageTurn", "brightness", "paginationMode", "showPageButtons", "beforeEInk", "eInkPreferences", "prefetchChapters",
-        "prefetchWifiOnly", "speechNetworkContinuation", "showEInkScreenButtons", "hideStatusBar", "tapPageTurn", "tapZoneMap", "showWideToc", "orientation")
+        "prefetchWifiOnly", "speechNetworkContinuation", "showEInkScreenButtons", "hideStatusBar", "tapPageTurn", "tapZoneMap", "showWideToc", "orientation",
+        "nightReading", "brightnessPreferences", "nightBrightness", "horizontalDualPage")
     val readerModeFields = (portableReaderFields + deviceReaderFields) - setOf("eInkMode", "beforeEInk", "eInkPreferences")
     val devicePreferenceFields = deviceReaderFields + "activeModeSettings"
+    // CE：介面語言是 fork 專有欄位，需隨主題一起同步，否則換裝置會回退成簡體。
     val portableGlobalFields = setOf("theme", "interfaceLanguage", "reducedMotion", "historyPaused", "hideNovelComments",
+        "hideUnavailableComments", "hideLocalFavorites", "hideCloudFavorites",
         "autoCollapseCloudFilters", "autoSaveCloudFavoritesLocally", "clipboardLinkHints", "keywordLimit")
+    val optionalGlobalFields = setOf("hideUnavailableComments", "hideLocalFavorites", "hideCloudFavorites")
     val portableBookFields = setOf("ref", "title", "originalTitle", "cover", "subtitle", "tags", "translated", "total",
         "updateAt", "translations", "volumeIds", "authors", "novelType", "attentions", "totalCharacters")
     val positionFields = setOf("chapterId", "sourceParagraph", "textOffset", "title", "updatedAt", "anchorSource", "chapterIndex",

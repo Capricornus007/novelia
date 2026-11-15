@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package cc.novelia.app.ui.book
 
+import cc.novelia.app.ui.components.base.AppPageTabs
+
 import cc.novelia.app.ui.components.base.AppButton
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.AppIconButton
@@ -63,6 +65,7 @@ import cc.novelia.app.ui.markdown.format
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.reader.ChapterCacheDialog
 import cc.novelia.app.ui.shelf.FavoriteSheet
+import cc.novelia.app.ui.components.book.LocalBookListPresentation
 import cc.novelia.app.ui.shelf.bookFavoriteState
 import cc.novelia.app.ui.shelf.WenkuSiteOrderActions
 import cc.novelia.app.data.library.withCloudReadingMetadata
@@ -85,7 +88,9 @@ import cc.novelia.app.ui.i18n.Text
     }
     var menu by remember { mutableStateOf(false) }; var favorite by remember { mutableStateOf<Pair<BookCard, Boolean>?>(null) }; var download by remember { mutableStateOf<BookCard?>(null) }; var version by remember { mutableIntStateOf(0) }
     val state by c.store.state.collectAsStateWithLifecycle(); val profile by c.session.profile.collectAsStateWithLifecycle()
-    val localSaved = remember(state.books, ref) { state.books.any { it.book.ref == ref } }
+    val localSaved = remember(state.books, ref) { state.books.firstOrNull { it.book.ref == ref } }
+    val favoritePresentation = LocalBookListPresentation.current
+    val cloudFolders = favoritePresentation.cloudFolders?.takeIf { favoritePresentation.account == profile?.username }
     val cacheGeneration by c.store.cacheGeneration.collectAsStateWithLifecycle()
     val cacheActions = rememberChapterCacheActions(c)
     val detailKey = c.detailKey(if(ref.isWenku) "wenku/${ref.id}" else "novel/${ref.key}").copy(generation = cacheGeneration)
@@ -111,7 +116,8 @@ import cc.novelia.app.ui.i18n.Text
             load = { c.detail<WenkuDetail>("wenku/${ref.id}", forceNetwork = version > 0 || c.uiResults.wenkuDetails.snapshot(detailKey) != null) },
             modifier = Modifier.padding(padding), validate = { c.session.ensureCurrent(detailKey.binding) }, revealContent = true) { detail, _ ->
             val book = remember(detail, ref) { detail.card(ref) }
-            val favoriteState = bookFavoriteState(ref, localSaved, detail.favored, profile?.username, state.pending)
+            val favoriteState = bookFavoriteState(ref, localSaved != null, detail.favored, profile?.username, state.pending,
+                localFolderName = localSaved?.folder, cloudFolders = cloudFolders)
             val relatedWebRefs = remember(detail.webIds) {
                 detail.webIds.map { BookRef.fromKey(it.trim()) }
                     .filter { it.provider.isNotBlank() && it.id.isNotBlank() && !it.isWenku && !it.isLocal }
@@ -166,7 +172,8 @@ import cc.novelia.app.ui.i18n.Text
                 c.store.update { it.withCloudReadingMetadata(listOf(book), c.session.profile.value?.username) }
                 withContext(Dispatchers.IO) { runCatching { c.store.registerCachedChapters(ref, book.title, detail.toc.mapNotNull { it.chapterId }) } }
             }
-            val favoriteState = bookFavoriteState(ref, localSaved, detail.favored, profile?.username, state.pending)
+            val favoriteState = bookFavoriteState(ref, localSaved != null, detail.favored, profile?.username, state.pending,
+                localFolderName = localSaved?.folder, cloudFolders = cloudFolders)
             val chapterCount = remember(detail.toc) { detail.toc.count { it.chapterId != null } }
             val refresh: () -> Unit = { version++ }
             var tab by rememberSaveable(ref.key) { mutableIntStateOf(0) }
@@ -176,13 +183,14 @@ import cc.novelia.app.ui.i18n.Text
             val destination = remember(detail.toc, localDestination, cloudDestination) { resumeDestination(detail.toc, localDestination?.chapterId, cloudDestination?.chapterId) }
             val start = destination?.chapterId
             val continuing = localDestination != null || cloudDestination != null
+            val continueReading: () -> Unit = { start?.let { if(localDestination != null && cloudDestination != null && localDestination.chapterId != cloudDestination.chapterId) progressChoice = localDestination to cloudDestination else c.read(ref, it) } }
             AdaptiveBookDetail(tab, { tab = it }, listOf("简介", "目录 $chapterCount", "讨论"), tabState) { panel ->
                     when(panel) {
                         0 -> AppLazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             item { BookHero(book, "${detail.type} · ${providers[ref.provider]}", bottomPadding = 0.dp) }
                             item { BookReadingActions(destination, continuing,
                                 favoriteState = favoriteState, onLocalFavorite = { favorite = book to false }, onCloudFavorite = { favorite = book to true },
-                                onRead = { start?.let { if(localDestination != null && cloudDestination != null && localDestination.chapterId != cloudDestination.chapterId) progressChoice = localDestination to cloudDestination else c.read(ref, it) } },
+                                onRead = continueReading,
                                 onDownload = { download = book }) }
                             item { BookUpdateSummary(detail) { id -> c.read(ref, id) } }
                             if(!continuing && (state.positions.containsKey(ref.key) || detail.lastReadChapterId != null)) item { Text("原进度章节已不在目录中，将从第一章开始。", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -206,7 +214,7 @@ import cc.novelia.app.ui.i18n.Text
                             detail.wenkuId?.let { id -> item { MenuRow("关联文库版", "查看分卷与出版信息", Icons.Outlined.LibraryBooks, { c.book(BookRef("wenku", id)) }) } }
                             item { AppTextButton(onClick = refresh, Modifier.fillMaxWidth()) { Text("刷新书籍资料") } }
                         }
-                        1 -> TocPanel(c, ref, detail.toc, start) { id -> c.read(ref, id) }
+                        1 -> TocPanel(c, ref, detail.toc, start, onContinue = continueReading) { id -> c.read(ref, id) }
                         2 -> NovelCommentsPanel(c, "web-${ref.provider}-${ref.id}")
                     }
             }
@@ -293,7 +301,7 @@ import cc.novelia.app.ui.i18n.Text
         snapshotFlow { pager.settledPage }.distinctUntilChanged().drop(1).collect { select(it + firstPanel) }
     }
     Column(Modifier.fillMaxSize()) {
-        PrimaryTabRow(pager.currentPage) { titles.forEachIndexed { index, title ->
+        AppPageTabs(pager.currentPage) { titles.forEachIndexed { index, title ->
             Tab(pager.currentPage == index, onClick = { select(index + firstPanel); scope.launch {
                 if(reducedMotion) pager.scrollToPage(index) else pager.animateScrollToPage(index)
             } }, text = { Text(title) })
@@ -322,7 +330,8 @@ import cc.novelia.app.ui.i18n.Text
     }
     if(expandedCover && cover != null) IllustrationViewer(cover, imageLabel = "封面") { expandedCover = false }
 }
-@Composable fun TocPanel(c: AppController, ref: BookRef, toc: List<TocItem>, current: String?, onRead: (String) -> Unit) {
+@Composable fun TocPanel(c: AppController, ref: BookRef, toc: List<TocItem>, current: String?,
+    onContinue: (() -> Unit)? = null, onRead: (String) -> Unit) {
     var search by rememberSaveable(ref.key) { mutableStateOf("") }; var reversed by rememberSaveable(ref.key) { mutableStateOf(false) }
     var cacheDialog by remember(ref.key) { mutableStateOf(false) }
     val cacheActions = rememberChapterCacheActions(c)
@@ -336,7 +345,8 @@ import cc.novelia.app.ui.i18n.Text
     val hasChapters = remember(list) { list.any { it.value.chapterId != null } }
     val reducedMotion = appReducedMotion()
     val scroll = rememberLazyListState(); val scope = rememberCoroutineScope()
-    Column {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
         OutlinedTextField(search, { search = it }, label = { Text("搜索章节") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), singleLine = true, leadingIcon = { Icon(Icons.Outlined.Search, null) })
         FlowRow(Modifier.padding(horizontal = 12.dp)) {
             AppTextButton(onClick = { reversed = !reversed }) { Text(if(reversed) "倒序" else "正序") }
@@ -346,7 +356,7 @@ import cc.novelia.app.ui.i18n.Text
                 enabled = cachedIds.isNotEmpty() && !cacheActions.busy) { Text("清理缓存") }
         }
         if(!ref.isLocal) Text(remember(toc, cachedIds) { offlineRangeLabel(toc, cachedIds) }, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
-        AppLazyColumn(state = scroll, modifier = Modifier.weight(1f)) {
+        AppLazyColumn(state = scroll, modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 88.dp)) {
             items(list, key = { it.value.chapterId?.let { id -> "chapter-$id" } ?: "section-${it.index}" }, contentType = { if(it.value.chapterId == null) "section" else "chapter" }) { entry ->
                 val item = entry.value
                 val itemMotion = if(reducedMotion) Modifier else Modifier.animateItem(fadeInSpec = tween(AppMotion.Release), placementSpec = tween(AppMotion.Standard), fadeOutSpec = tween(AppMotion.Exit))
@@ -356,5 +366,15 @@ import cc.novelia.app.ui.i18n.Text
             if(list.isEmpty()) item { EmptyState("没有匹配的章节", "可以修改搜索词，或刷新书籍目录。") }
         }
     }
+    if(current != null) TocContinueButton(onClick = { if(onContinue != null) onContinue() else onRead(current) },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp))
+    }
     if(cacheDialog) ChapterCacheDialog(c, ref, toc, current, onChanged = {}, onDismiss = { cacheDialog = false })
+}
+
+@Composable internal fun TocContinueButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    FloatingActionButton(onClick = onClick, shape = MaterialTheme.shapes.large,
+        modifier = modifier.testTag("toc-continue-reading")) {
+        Icon(Icons.Outlined.MenuBook, "继续阅读")
+    }
 }

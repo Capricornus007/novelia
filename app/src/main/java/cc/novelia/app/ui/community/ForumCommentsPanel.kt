@@ -27,7 +27,6 @@ import cc.novelia.app.ui.markdown.MarkdownCommentInput
 import cc.novelia.app.ui.markdown.MarkdownText
 import cc.novelia.app.ui.markdown.rememberMarkdownRenderer
 import cc.novelia.app.ui.navigation.AppController
-import cc.novelia.app.ui.i18n.Icon
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -37,9 +36,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.isActive
+import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.Text
 
 /** 一级评论分页加载并保留附带的首屏回复；展开时复用，后续页通过独立接口读取。 */
@@ -53,7 +56,7 @@ import cc.novelia.app.ui.i18n.Text
 @Composable internal fun NovelCommentsPanel(c: AppController, site: String, locked: Boolean = false) {
     val state by c.store.state.collectAsStateWithLifecycle()
     if(state.hideNovelComments) {
-        EmptyState("小说评论已隐藏", "可以在设置的阅读体验中重新开启。", Icons.Outlined.CommentsDisabled)
+        EmptyState("小说评论已隐藏", "可以在设置的“内容与屏蔽”中重新开启。", Icons.Outlined.CommentsDisabled)
         return
     }
     val api = c.app.novelCommentApi
@@ -61,7 +64,7 @@ import cc.novelia.app.ui.i18n.Text
     DiscussionCommentsPanel(c, discussion, c.session, locked, MarkdownLinks.commentDocumentUrl(site), c::requireLogin)
 }
 
-@Composable private fun DiscussionCommentsPanel(c: AppController, discussion: CommentDiscussion, session: Session,
+@Composable internal fun DiscussionCommentsPanel(c: AppController, discussion: CommentDiscussion, session: Session,
     locked: Boolean, documentUrl: String?, requireLogin: (() -> Unit) -> Unit) {
     val discussionKey = discussion.key
     val profile by session.profile.collectAsStateWithLifecycle()
@@ -89,6 +92,10 @@ import cc.novelia.app.ui.i18n.Text
     var text by rememberSaveable(draftKey) { mutableStateOf(state.drafts[draftKey] ?: editing?.content.orEmpty()) }
     val latestDraft by rememberUpdatedState(draftKey to text)
     val renderer = rememberMarkdownRenderer(c, documentUrl)
+    val composerScope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun finishInput() { focus.clearFocus(force = true); keyboard?.hide() }
     // 同时保护主评论和展开回复中的页码输入，编辑器收起或讨论锁定时也生效。
     Box(Modifier.fillMaxSize().imePadding()) {
     Column(Modifier.fillMaxSize()) {
@@ -103,8 +110,8 @@ import cc.novelia.app.ui.i18n.Text
             // 在讨论串首次组合之前初始化，避免展开时先发请求再填入首屏数据。
             val replyPages = rememberForumReplyPages(discussionKey, listOf(binding, blacklistRevision), profile?.role, version, countsRevision,
                 initialRoots = result.items, shared = c.uiResults.replies, identity = discussionIdentity)
-            val comments = result.items.filter { !it.authorBlocked && it.authorUsername !in state.blockedUsers }
-            LaunchedEffect(result.items, version, countsRevision, state.blockedUsers) {
+            val comments = result.items.filter { it.visible(state.blockedUsers, state.hideUnavailableComments) }
+            LaunchedEffect(result.items, version, countsRevision, state.blockedUsers, state.hideUnavailableComments) {
                 try {
                     loadForumReplyCounts(comments.filterNot { replyCounts.containsKey(it.id) },
                         load = { session.ensureCurrent(binding); discussion.replyCount(it).also { session.ensureCurrent(binding) } }) { id, count ->
@@ -118,10 +125,12 @@ import cc.novelia.app.ui.i18n.Text
             }
             AppLazyColumn(state = scroll, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp,
                 bottom = if(!locked && !composerExpanded) 88.dp else 20.dp)) {
-                if(comments.isEmpty()) item { EmptyState("还没有讨论", "来分享你的感想吧。", Icons.Outlined.ChatBubbleOutline) }
+                if(comments.isEmpty()) item { EmptyState(if(result.items.isEmpty()) "还没有讨论" else "本页没有可显示的评论",
+                    if(result.items.isEmpty()) "来分享你的感想吧。" else "评论已按屏蔽设置过滤，可以查看其他页或调整设置。", Icons.Outlined.ChatBubbleOutline) }
                 items(comments, key = { "${profile?.userId}:${profile?.role}:${it.id}" }) { root ->
                     ForumCommentThread(discussionKey, root, profile, version, replyFocus, state.blockedUsers,
                         knownReplyCount = replyCounts[root.id], countLoading = !replyCounts.containsKey(root.id),
+                        hideUnavailableComments = state.hideUnavailableComments,
                         onReplyCount = { replyCounts[root.id] = it },
                         replyPages = replyPages,
                         loadReplies = {
@@ -159,9 +168,12 @@ import cc.novelia.app.ui.i18n.Text
                 AppTextButton(onClick = { rootId = null; editing = null }) { Text("取消") }
             }
             MarkdownCommentInput(text, { value -> text = value; c.store.update { it.copy(drafts = it.drafts + (draftKey to value)) } }, if(editing != null) "编辑评论" else "写下评论", isError = commentContent.isNotEmpty() && commentError != null, softLimit = true, unicodeLimit = ForumRules.COMMENT_LIMIT) {
-                AppFilledIconButton(enabled = commentError == null && canSend && canEditDraft && !sending, modifier = Modifier.testTag("forum-comment-submit"), onClick = {
+                AppFilledIconButton(enabled = commentError == null && canSend && canEditDraft && !sending, modifier = Modifier.testTag("forum-comment-submit"), onClick = submit@{
+                    if(sending) return@submit
                     // Login changes the account-specific draft key; retain the text being submitted.
                     val submittedText = text; val content = submittedText.trim(); val submittedRoot = rootId; val submittedReplyCount = replyCount; val submittedEdit = editing; val submittedDraft = draftKey
+                    // 写入成功会先触发回复列表刷新；在此之前结束输入，避免 IME/焦点定位与重布局并发。
+                    finishInput()
                     requireLogin { c.action {
                         require(ForumRules.canWrite(session.profile.value)) { "当前账号暂不具备评论权限，草稿已保留" }
                         require(submittedEdit != null || ForumRules.canCreateComment(session.profile.value)) { "注册满 30 天后才能发表评论，草稿已保留" }
@@ -175,7 +187,11 @@ import cc.novelia.app.ui.i18n.Text
                                     (submittedReplyCount / 20).coerceIn(0, Int.MAX_VALUE - 1L).toInt(), created.id) }
                             }
                             c.store.update { if(it.drafts[submittedDraft] == submittedText) it.copy(drafts = it.drafts - submittedDraft) else it }
-                            if(latestDraft == (submittedDraft to submittedText)) { text = ""; rootId = null; editing = null; composerExpanded = false }
+                            if(composerScope.isActive && latestDraft == (submittedDraft to submittedText)) {
+                                // 请求期间可能重新聚焦，清空正文和移除编辑模式前再次结束输入。
+                                finishInput()
+                                text = ""; rootId = null; editing = null; composerExpanded = false
+                            }
                             version++
                         } finally { sending = false }
                     } }

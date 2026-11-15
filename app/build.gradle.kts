@@ -17,8 +17,13 @@ val mirrorProperties = Properties().apply {
     val config = rootProject.file(".env.mirror")
     if(config.isFile) config.inputStream().use { load(it) }
 }
+// 复刻版默认内置镜像入口口令：CI 与本地构建无需额外配置即可直连 XKVI 反代镜像。
+// 环境变量 > .env.mirror > 内置默认值，仍可由打包环境覆盖。
+val builtinMirrorAccessToken = "dbbc24d9-6cfa-4552-940f-59b114818f31"
 val mirrorAccessToken = providers.environmentVariable("NOVELIA_MIRROR_ACCESS_TOKEN").orNull
-    ?: mirrorProperties.getProperty("NOVELIA_MIRROR_ACCESS_TOKEN", "")
+    ?.takeIf { it.isNotBlank() }
+    ?: mirrorProperties.getProperty("NOVELIA_MIRROR_ACCESS_TOKEN", "").takeIf { it.isNotBlank() }
+    ?: builtinMirrorAccessToken
 require(mirrorAccessToken.length <= 4096 && mirrorAccessToken.all { it.code in 0x21..0x7e && it !in "\";,\\" }) {
     "Invalid mirror access token format."
 }

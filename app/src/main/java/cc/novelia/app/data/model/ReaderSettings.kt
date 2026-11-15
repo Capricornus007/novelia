@@ -61,7 +61,14 @@ import kotlinx.serialization.Serializable
     val showEpubRuby: Boolean? = null,
     val epubFootnotePopup: Boolean? = null,
     val showEpubStyles: Boolean? = null,
-    val rowShowPartialLines: Boolean? = null
+    val rowShowPartialLines: Boolean? = null,
+    val letterSpacing: Float? = null,
+    val nightReading: Boolean? = null,
+    val nightPreset: ReaderNightPreset? = null,
+    val brightnessPreferences: ReaderBrightness? = null,
+    val nightBrightness: ReaderBrightness? = null,
+    val horizontalDualPage: Boolean? = null,
+    val typographyDp: ReaderTypographyDp? = null
 )
 
 /**
@@ -116,9 +123,22 @@ import kotlinx.serialization.Serializable
     // 保留旧开关，缺失格数的历史设置仍为两格；0 表示不缩进。
     val indentSize: Int = 2,
     // 行带分页默认保留底部局部行，与连续滚动保持一致；关闭后静止时隐藏底部不完整行。
-    val rowShowPartialLines: Boolean = true
+    val rowShowPartialLines: Boolean = true,
+    val letterSpacing: Float = 0f,
+    val nightReading: Boolean = false,
+    val nightPreset: ReaderNightPreset = ReaderNightPreset(),
+    val brightnessPreferences: ReaderBrightness? = null,
+    val nightBrightness: ReaderBrightness = ReaderBrightness.night(),
+    // 横向分页的可选子模式；窄窗口回退单页，其他分页方式保留此偏好但不启用。
+    val horizontalDualPage: Boolean = false,
+    val typographyDp: ReaderTypographyDp? = null
 ) {
     companion object {
+        const val MIN_FONT_SIZE = 14f
+        const val MAX_FONT_SIZE = 64f
+        val FONT_SIZE_RANGE = MIN_FONT_SIZE..MAX_FONT_SIZE
+        const val MAX_PARAGRAPH_SPACING = 128f
+        val PARAGRAPH_SPACING_RANGE = 0f..MAX_PARAGRAPH_SPACING
         const val MIN_LINE_HEIGHT = .5f
         val LINE_HEIGHT_RANGE = MIN_LINE_HEIGHT..2.6f
         val THEMES = listOf("system", "paper", "light", "dark", "monochrome", "custom")
@@ -137,7 +157,7 @@ import kotlinx.serialization.Serializable
     // 0 是明确的不限时选择；损坏的负数配置仍回退到默认定时。
     val resolvedSpeechMinutes get() = if(speechMinutes < 0) 30 else speechMinutes.coerceAtMost(MAX_SPEECH_MINUTES)
     val validSpeechTimer get() = speechMinutes in 0..MAX_SPEECH_MINUTES
-    val resolvedParagraphSpacing get() = if(paragraphSpacing.isFinite()) paragraphSpacing.coerceIn(0f, 32f) else 8f
+    val resolvedParagraphSpacing get() = if(paragraphSpacing.isFinite()) paragraphSpacing.coerceIn(PARAGRAPH_SPACING_RANGE) else 8f
     val resolvedHorizontalMargin get() = if(horizontalMargin.isFinite()) horizontalMargin.coerceIn(0f, 64f) else 24f
     val resolvedVerticalMargin get() = if(verticalMargin.isFinite()) verticalMargin.coerceIn(0f, 64f) else 0f
     val resolvedOrientation get() = orientation.takeIf { it in ORIENTATIONS } ?: "system"
@@ -225,13 +245,17 @@ import kotlinx.serialization.Serializable
         showEpubRuby = showEpubRuby,
         epubFootnotePopup = epubFootnotePopup,
         showEpubStyles = showEpubStyles,
-        rowShowPartialLines = rowShowPartialLines
+        rowShowPartialLines = rowShowPartialLines,
+        letterSpacing = letterSpacing, nightReading = nightReading, nightPreset = nightPreset,
+        brightnessPreferences = brightnessPreferences, nightBrightness = nightBrightness,
+        horizontalDualPage = horizontalDualPage, typographyDp = typographyDp
     )
     private fun withPagingState(state: ReaderPagingState) = copy(
         mode = state.mode ?: mode,
         engines = state.engines ?: engines,
         parallel = state.parallel ?: parallel,
         fontSize = state.fontSize ?: fontSize,
+        typographyDp = state.typographyDp ?: typographyDp.takeIf { state.fontSize == null },
         lineHeight = state.lineHeight ?: lineHeight,
         weight = state.weight ?: weight,
         width = state.width ?: width,
@@ -281,7 +305,13 @@ import kotlinx.serialization.Serializable
         showEpubRuby = state.showEpubRuby ?: showEpubRuby,
         epubFootnotePopup = state.epubFootnotePopup ?: epubFootnotePopup,
         showEpubStyles = state.showEpubStyles ?: showEpubStyles,
-        rowShowPartialLines = state.rowShowPartialLines ?: rowShowPartialLines
+        rowShowPartialLines = state.rowShowPartialLines ?: rowShowPartialLines,
+        letterSpacing = state.letterSpacing ?: letterSpacing,
+        nightReading = state.nightReading ?: nightReading,
+        nightPreset = state.nightPreset ?: nightPreset,
+        brightnessPreferences = state.brightnessPreferences ?: if(state.brightness != null) null else brightnessPreferences,
+        nightBrightness = state.nightBrightness ?: nightBrightness,
+        horizontalDualPage = state.horizontalDualPage ?: horizontalDualPage
     )
     /**
      * 切换电子纸时分别记住两种模式的完整阅读配置。

@@ -1,5 +1,9 @@
 package cc.novelia.app.ui.settings
 
+import cc.novelia.app.ui.components.base.AppTopBar
+import cc.novelia.app.ui.theme.ThemeBar
+import cc.novelia.app.ui.theme.themeBarBackground
+
 import cc.novelia.app.ui.components.base.AppSwitch
 import cc.novelia.app.ui.theme.LocalSquareCorners
 import cc.novelia.app.ui.components.base.AppButton
@@ -43,12 +47,14 @@ internal fun WebDavPage(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
-        topBar = { TopAppBar(
+        containerColor = cc.novelia.app.ui.theme.pageContainerColor(), contentColor = MaterialTheme.colorScheme.onBackground,
+        topBar = { AppTopBar(
             title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { AppIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
         ) },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.background) {
+            val bar = themeBarBackground(ThemeBar.Bottom, MaterialTheme.colorScheme.background)
+            Surface(modifier = bar.modifier, color = bar.color, contentColor = MaterialTheme.colorScheme.onBackground) {
                 Box(Modifier.fillMaxWidth().navigationBarsPadding().imePadding(), contentAlignment = Alignment.Center) {
                     AppButton(
                         onClick = onAction, enabled = actionEnabled,
@@ -98,7 +104,8 @@ internal fun WebDavHero(title: String, description: String, icon: ImageVector) {
 internal fun WebDavCard(modifier: Modifier = Modifier, shape: Shape = appRoundedCornerShape(28.dp), content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(), shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = cc.novelia.app.ui.theme.wallpaperCardColor(MaterialTheme.colorScheme.surfaceContainerLow),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = if(LocalEInkMode.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
         content = content,
     )

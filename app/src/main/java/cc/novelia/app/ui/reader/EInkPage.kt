@@ -9,7 +9,6 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.style.AbsoluteSizeSpan
 import android.text.style.CharacterStyle
 import android.text.style.UnderlineSpan
 import android.text.style.UpdateAppearance
@@ -37,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -51,19 +51,20 @@ import cc.novelia.app.data.model.Position
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.reader.*
 import cc.novelia.app.ui.components.media.IllustrationViewer
+import cc.novelia.app.ui.components.media.IllustrationLoadError
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.LocalEInkMode
 import cc.novelia.app.ui.theme.LocalReducedMotion
 import cc.novelia.app.ui.components.media.RecoveringAsyncImage as AsyncImage
 import coil3.request.ImageRequest
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,6 +83,8 @@ import androidx.compose.runtime.mutableFloatStateOf
         private set
     override var ready by mutableStateOf(false)
         private set
+    override var visiblePageCount by mutableIntStateOf(1)
+        private set
     private var anchorParagraph = ((initial?.index ?: 0) - 1).coerceAtLeast(CHAPTER_HEADING_PARAGRAPH)
     private var anchorOffset = initial?.textOffset ?: 0
     private var sourceParagraph: Int? = null
@@ -93,9 +96,9 @@ import androidx.compose.runtime.mutableFloatStateOf
     /** 保存、切换模式和刷新使用请求的字符锚点；页首只用于当前页的显示与交互。 */
     override val anchor get() = ReadingRestoreAnchor(anchorParagraph, sourceParagraph, anchorOffset)
     override val canGoBack get() = pageIndex > 0
-    override val canGoForward get() = pageIndex + 1 < pages.size
+    override val canGoForward get() = pageIndex + visiblePageCount < pages.size
 
-    fun install(next: List<StaticPage>, paragraphs: List<ReadingParagraph> = content) {
+    fun install(next: List<StaticPage>, paragraphs: List<ReadingParagraph> = content, columns: Int = 1) {
         val previousParagraph = content.getOrNull(anchorParagraph)
         sourceParagraph?.let { source ->
             anchorParagraph = paragraphs.indexOfFirst { it.index >= source }.takeIf { it >= 0 }
@@ -107,9 +110,10 @@ import androidx.compose.runtime.mutableFloatStateOf
         content = paragraphs
         sourceParagraph = paragraphs.getOrNull(anchorParagraph)?.index
         pages = next
+        visiblePageCount = columns.coerceIn(1, 2)
         // 视口连续测量期间始终保留请求的字符位置；
         // 若每次对齐到临时页首，会逐步丢失原来的阅读位置。
-        pageIndex = pageForAnchor(next, anchorParagraph, anchorOffset)
+        pageIndex = spreadStart(pageForAnchor(next, anchorParagraph, anchorOffset), next.size, visiblePageCount)
         // 章末入口、缺失的独立标题等没有对应段落时，才回退到实际页首。
         if(anchorParagraph !in paragraphs.indices &&
             !(anchorParagraph == CHAPTER_HEADING_PARAGRAPH && next.firstOrNull()?.lines?.firstOrNull()?.paragraph == CHAPTER_HEADING_PARAGRAPH)) {
@@ -125,22 +129,29 @@ import androidx.compose.runtime.mutableFloatStateOf
     fun confirm(pages: List<StaticPage>) { if (this.pages === pages) ready = true }
     override fun move(direction: Int) {
         if (ready && pages.isNotEmpty()) {
-            pageIndex = (pageIndex + direction).coerceIn(0, pages.lastIndex)
+            pageIndex = spreadStart(pageIndex + direction * visiblePageCount, pages.size, visiblePageCount)
             anchorParagraph = paragraph
             anchorOffset = textOffset
             sourceParagraph = content.getOrNull(anchorParagraph)?.index
         }
     }
+    override fun seekPage(index: Int) {
+        if(!ready || pages.isEmpty()) return
+        pageIndex = spreadStart(index, pages.size, visiblePageCount)
+        anchorParagraph = paragraph
+        anchorOffset = textOffset
+        sourceParagraph = content.getOrNull(anchorParagraph)?.index
+    }
     override fun find(paragraph: Int, offset: Int, source: Int?) {
         anchorParagraph = paragraph
         anchorOffset = offset.coerceAtLeast(0)
         sourceParagraph = source ?: content.getOrNull(paragraph)?.index
-        pageIndex = pageForAnchor(pages, paragraph, anchorOffset)
+        pageIndex = spreadStart(pageForAnchor(pages, paragraph, anchorOffset), pages.size, visiblePageCount)
     }
 }
 
 internal data class MeasuredEInkChapter(val paragraphs: List<ReadingParagraph>, val layouts: Map<Int, StaticLayout>, val pages: List<StaticPage>)
-private data class EInkMeasureInput(val paragraphs: List<ReadingParagraph>, val title: String, val typography: List<Any>, val width: Int, val height: Int, val density: Float, val fontScale: Float)
+private data class EInkMeasureInput(val paragraphs: List<ReadingParagraph>, val title: String, val typography: List<Any>, val width: Int, val height: Int, val density: Float, val fontScale: Float, val columns: Int)
 private data class EInkMeasurement(val input: EInkMeasureInput, val chapter: MeasuredEInkChapter)
 
 /** 在当前主题画笔上应用辅文本透明度，不保存固定颜色。 */
@@ -150,22 +161,26 @@ private class SecondaryOpacity(private val alpha: Float) : CharacterStyle(), Upd
 
 /**
  * 用 Android StaticLayout 一次测量整章，再把不可分的行交给纯分页算法。
- * width/height 为像素，字号需乘 density 与 fontScale，段距只乘 density。
+ * width/height 为像素，字号沿用 Compose 的 sp 换算，保留系统非线性字体缩放；段距使用 dp。
  * 拼接标签、缩进和语言分隔符的顺序必须与 paragraphPartStarts 一致，才能复用搜索字符锚点。
  * 返回的段落、布局与页表属于同一测量快照，显示时不能与新一轮内容混用。
  */
-internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int, density: Float, fontScale: Float,
+internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int, density: Density,
     readerTypeface: Typeface = Typeface.SANS_SERIF, title: String = "", checkCancelled: () -> Unit = {}): MeasuredEInkChapter {
     val layouts = mutableMapOf<Int, StaticLayout>()
+    val typography = settings.readerTypography(density)
+    val lineSpacingPx = with(density) { typography.lineSpacing.dp.toPx() }
+    val letterSpacingPx = with(density) { typography.letterSpacing.dp.toPx() }
     val lines = mutableListOf<PageLine>()
     chapterHeading(title, paragraphs)?.let { heading ->
         checkCancelled()
         val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = settings.fontSize * 1.25f * density * fontScale
+            textSize = with(density) { (typography.fontSize * 1.25f).dp.toPx() }
+            letterSpacing = letterSpacingPx / textSize
             color = android.graphics.Color.BLACK
             typeface = Typeface.create(readerTypeface, Typeface.BOLD)
         }
-        val layout = readerNativeLayout(heading, paint, width, settings.lineHeight)
+        val layout = readerNativeLayout(heading, paint, width, lineSpacingPx)
         layouts[CHAPTER_HEADING_PARAGRAPH] = layout
         for(line in 0 until layout.lineCount) {
             checkCancelled()
@@ -182,25 +197,32 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
             paragraph.parts.forEachIndexed { partIndex, part ->
                 checkCancelled()
                 if (partIndex > 0) text.append(READING_PART_SEPARATOR)
+                val partStart = text.length
                 if (settings.parallel && part.source in listOf("sakura", "gpt", "youdao")) text.append(part.source.uppercase()).append("\n")
                 val start = text.length
                 text.append(settings.indentText)
                 val bodyStart = text.length
                 text.append(part.text)
-                text.addReaderInline(part.withInlinePreferences(settings), bodyStart, width)
+                val styledPart = part.withInlinePreferences(settings)
+                text.addReaderInline(styledPart, bodyStart, width)
                 if (part.secondary) {
                     text.setSpan(SecondaryOpacity(settings.secondaryAlpha), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    text.setSpan(AbsoluteSizeSpan((readerPartFontSize(settings, true) * density * fontScale).toInt()), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    text.setSpan(ReaderTextSizeSpan(with(density) { typography.partFontSize(true).dp.toPx() }, letterSpacingPx), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     if (settings.underline) text.setSpan(UnderlineSpan(), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
+                if(text.length > partStart) text.setSpan(ReaderLineHeightSpan(
+                    readerLineHeightPx(with(density) { typography.partFontSize(part.secondary).dp.toPx() }, lineSpacingPx),
+                    styledPart.inline.any { it.kind == cc.novelia.app.data.model.InlineKind.Ruby }),
+                    partStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             if (text.isEmpty()) text.append(" ")
             val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = settings.fontSize * density * fontScale
+                textSize = with(density) { typography.fontSize.dp.toPx() }
+                letterSpacing = letterSpacingPx / textSize
                 color = android.graphics.Color.BLACK
                 typeface = Typeface.create(readerTypeface, if (settings.weight) Typeface.BOLD else Typeface.NORMAL)
             }
-            val layout = readerNativeLayout(text, paint, width, settings.lineHeight)
+            val layout = readerNativeLayout(text, paint, width, lineSpacingPx)
             layouts[index] = layout
             for (line in 0 until layout.lineCount) {
                 if (line % 32 == 0) checkCancelled()
@@ -210,7 +232,7 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
     }
     val pairedParagraphs = paragraphs.indices.filterTo(mutableSetOf()) { paragraphs[it].parts.size > 1 }
     return MeasuredEInkChapter(paragraphs, layouts,
-        paginateLines(lines, height, (settings.resolvedParagraphSpacing * density).roundToInt(), pairedParagraphs, checkCancelled))
+        paginateLines(lines, height, with(density) { settings.resolvedParagraphSpacing.dp.roundToPx() }, pairedParagraphs, checkCancelled))
 }
 
 /**
@@ -228,12 +250,18 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
     highlightLayers: List<ReaderHighlightLayer> = listOfNotNull(activeMatch?.let { ReaderHighlightLayer(it, 1f) }),
     interactionEnabled: Boolean = true, contentPadding: PaddingValues = PaddingValues(0.dp), onNavigate: () -> Unit = {},
     onNote: (String) -> Unit = {}, chapterTitle: String = "",
+    pageColumns: Int = 1,
 ) {
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val columns = pageColumns.coerceIn(1, 2)
+    val gutter = if(columns == 2) 16.dp else 0.dp
+    val horizontalPadding = contentPadding.calculateLeftPadding(layoutDirection) + contentPadding.calculateRightPadding(layoutDirection)
     val context = LocalContext.current
     val font = rememberReaderFont(settings)
     var expandedImage by remember { mutableStateOf<Any?>(null) }
     val animate = !settings.eInkMode && !LocalEInkMode.current && !LocalReducedMotion.current && ValueAnimator.areAnimatorsEnabled()
+    val turnDuration = if(columns == 2) AppMotion.Quick else AppMotion.Standard
     var pageOffset by remember { mutableFloatStateOf(0f) }
     var dragAxis by remember { mutableIntStateOf(0) }
     var viewport by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
@@ -246,7 +274,7 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
     val latestPage by rememberUpdatedState(onPage)
     val canInteract = interactionEnabled && expandedImage == null
     // 页码、排版或交互状态改变后，不允许旧动画继续提交到新页面。
-    LaunchedEffect(state.pages, state.pageIndex, animate, canInteract) {
+    LaunchedEffect(state.pages, state.pageIndex, columns, animate, canInteract) {
         val from = previousPageIndex
         val direction = (state.pageIndex - from).coerceIn(-1, 1)
         val gestureCommitted = gestureTarget == state.pageIndex
@@ -257,19 +285,19 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
         outgoingPageIndex = null
         incomingOffset = 0f
         // 朗读、音量键和翻页按钮直接改变页码时，也走与手势一致的页面过渡。
-        if(animate && canInteract && !gestureCommitted && abs(state.pageIndex - from) == 1 && state.pages.getOrNull(from) != null) {
+        if(animate && canInteract && !gestureCommitted && abs(state.pageIndex - from) == state.visiblePageCount && state.pages.getOrNull(from) != null) {
             dragAxis = 0
             incomingOffset = direction.toFloat()
             outgoingPageIndex = from
             try {
                 androidx.compose.animation.core.animate(direction.toFloat(), 0f,
-                    animationSpec = tween(AppMotion.Standard, easing = FastOutSlowInEasing)) { value, _ -> incomingOffset = value }
+                    animationSpec = tween(turnDuration, easing = FastOutSlowInEasing)) { value, _ -> incomingOffset = value }
             } finally { outgoingPageIndex = null; incomingOffset = 0f }
         }
     }
     val settle: (Int) -> Unit = { direction ->
         transitionJob?.cancel()
-        val hasNeighbor = state.pages.getOrNull(state.pageIndex + direction) != null
+        val hasNeighbor = if(direction > 0) state.canGoForward else if(direction < 0) state.canGoBack else true
         if (!animate || (direction != 0 && !hasNeighbor)) {
             pageOffset = 0f
             if (direction != 0) latestPage(direction)
@@ -278,10 +306,10 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
             val target = if(direction == 0) 0f else if(direction > 0) -1f else 1f
             transitionJob = dragScope.launch {
                 androidx.compose.animation.core.animate(start, target,
-                    animationSpec = tween(if(direction == 0) AppMotion.Quick else AppMotion.Standard,
+                    animationSpec = tween(if(direction == 0) AppMotion.Quick else turnDuration,
                         easing = FastOutSlowInEasing)) { value, _ -> pageOffset = value }
                 if(direction != 0) {
-                    gestureTarget = state.pageIndex + direction
+                    gestureTarget = state.pageIndex + direction * state.visiblePageCount
                     latestPage(direction)
                 }
                 pageOffset = 0f
@@ -300,7 +328,7 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
         modifier.background(background).clipToBounds()
             .readerTapFeedback(tapNavigation, foreground, settings.eInkMode || LocalEInkMode.current)
             .readerTapNavigation(tapNavigation)
-            .pointerInput(settings.horizontalPageTurn, animate, canInteract) {
+            .pointerInput(settings.horizontalPageTurn, columns, animate, canInteract) {
                 if(!canInteract || !settings.horizontalPageTurn) return@pointerInput
                 var total = androidx.compose.ui.geometry.Offset.Zero
                 var axisLocked = false
@@ -339,29 +367,30 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
                         val delta = if(dragAxis == 0) amount.x else amount.y
                         if(extent > 0) {
                             val direction = if(pageOffset + delta / extent < 0) 1 else -1
-                            val resistance = if(state.pages.getOrNull(state.pageIndex + direction) == null) .15f else 1f
+                            val resistance = if(if(direction > 0) !state.canGoForward else !state.canGoBack) .15f else 1f
                             pageOffset = (pageOffset + delta * resistance / extent).coerceIn(-1f, 1f)
                         }
                     }
                 }
             }
             // 手势覆盖整个阅读区；限宽只作用于居中的正文和分页测量。
-            .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = settings.width.dp).fillMaxWidth()
-            .padding(contentPadding).clipToBounds()
+            .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = settings.width.dp * columns + gutter).fillMaxWidth()
+            .padding(if(columns == 1) contentPadding else PaddingValues(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding())).clipToBounds()
     ) {
-        val width = constraints.maxWidth.coerceAtLeast(1)
+        val width = if(columns == 1) constraints.maxWidth.coerceAtLeast(1) else
+            ((constraints.maxWidth - with(density) { gutter.roundToPx() }) / columns - with(density) { horizontalPadding.roundToPx() }).coerceAtLeast(1)
         val height = constraints.maxHeight.coerceAtLeast(1)
-        val typography = listOf(settings.fontSize, settings.lineHeight, settings.paragraphSpacing, settings.weight, settings.resolvedIndentSize, settings.parallel, settings.underline, settings.secondaryAlpha, font.typeface, font.loading,
+        val typography = listOf(settings.readerTypography(density), settings.paragraphSpacing, settings.weight, settings.resolvedIndentSize, settings.parallel, settings.underline, settings.secondaryAlpha, font.typeface, font.loading,
             settings.showEpubRuby, settings.epubFootnotePopup, settings.showEpubStyles)
-        val input = EInkMeasureInput(paragraphs, chapterTitle, typography, width, height, density.density, density.fontScale)
+        val input = EInkMeasureInput(paragraphs, chapterTitle, typography, width, height, density.density, density.fontScale, columns)
         val measured by produceState<EInkMeasurement?>(null, input) {
             if(value != null) delay(120)
             if (!font.loading && width != Constraints.Infinity && height != Constraints.Infinity) {
                 val next = withContext(Dispatchers.Default) {
                     val jobContext = currentCoroutineContext()
-                    measureEInkChapter(paragraphs, settings, width, height, density.density, density.fontScale, font.typeface, chapterTitle) { jobContext.ensureActive() }
+                    measureEInkChapter(paragraphs, settings, width, height, density, font.typeface, chapterTitle) { jobContext.ensureActive() }
                 }
-                state.install(next.pages, next.paragraphs)
+                state.install(next.pages, next.paragraphs, columns)
                 value = EInkMeasurement(input, next)
             }
         }
@@ -369,30 +398,57 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
         SideEffect { if(chapter == null) state.invalidate() else state.confirm(chapter.pages) }
         if (chapter == null) Text("正在分页…", Modifier.align(Alignment.Center), color = foreground)
         else {
-            val page = state.current
-            BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onSizeChanged { viewport = it }) {
+            BoxWithConstraints(Modifier.fillMaxSize().testTag(if(columns == 2) "reader-dual-page" else "reader-single-page").clipToBounds().onSizeChanged { viewport = it }) {
                 val extent = (if(dragAxis == 0) constraints.maxWidth else constraints.maxHeight).toFloat()
                 val shift = if(animate) pageOffset * extent else 0f
                 val direction = when { shift < 0 -> 1; shift > 0 -> -1; else -> 0 }
-                @Composable fun body(content: StaticPage?, offset: Float) {
-                    PageBody(content, chapter, settings, foreground, highlightLayers, annotations, density, context,
-                        tapNavigation, onSelect, imageModel, { expandedImage = it }, constraints.maxHeight,
-                        { if (canInteract) { tapNavigation.cancel(); onNote(it) } },
-                        Modifier.fillMaxSize().graphicsLayer {
-                            translationX = if(dragAxis == 0) offset else 0f
-                            translationY = if(dragAxis == 1) offset else 0f
-                        }.background(background))
+                @Composable fun body(firstPage: Int, offset: Float, opacity: Float = 1f) {
+                    val spreadModifier = Modifier.fillMaxSize().graphicsLayer {
+                            translationX = if(columns == 1 && dragAxis == 0) offset else 0f
+                            translationY = if(columns == 1 && dragAxis == 1) offset else 0f
+                            alpha = opacity
+                        }.background(background)
+                    @Composable fun page(index: Int, modifier: Modifier) {
+                        PageBody(chapter.pages.getOrNull(index), chapter, settings, foreground, highlightLayers, annotations, density, context,
+                            tapNavigation, onSelect, imageModel, { expandedImage = it }, constraints.maxHeight,
+                            { if (canInteract) { tapNavigation.cancel(); onNote(it) } }, modifier)
+                    }
+                    if(columns == 1) page(firstPage, spreadModifier)
+                    else CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(spreadModifier) {
+                            page(firstPage, Modifier.weight(1f).fillMaxHeight().padding(horizontal = horizontalPadding / 2).clipToBounds().testTag("reader-left-page"))
+                            Box(Modifier.width(gutter).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                Box(Modifier.width(1.dp).fillMaxHeight().background(foreground.copy(alpha = .12f)))
+                            }
+                            page(firstPage + 1, Modifier.weight(1f).fillMaxHeight().padding(horizontal = horizontalPadding / 2).clipToBounds().testTag("reader-right-page"))
+                        }
+                    }
                 }
                 val outgoing = outgoingPageIndex
-                if(animate && outgoing != null) {
-                    val pageDirection = (state.pageIndex - outgoing).coerceIn(-1, 1)
-                    body(chapter.pages.getOrNull(outgoing), (incomingOffset - pageDirection) * extent)
-                    body(page, incomingOffset * extent)
-                } else {
-                    if(direction != 0) chapter.pages.getOrNull(state.pageIndex + direction)?.let {
-                        body(it, shift + direction * extent)
+                if(columns == 2) {
+                    // 折叠屏两侧的页框与中缝固定，正文在原位交叉淡化，不横跨折痕平移。
+                    // 底层保持不透明，顶层连同纸张背景淡入，避免叠加透明度使背景闪烁。
+                    if(animate && outgoing != null) {
+                        body(outgoing, 0f, if (background == Color.Transparent) abs(incomingOffset).coerceIn(0f, 1f) else 1f)
+                        body(state.pageIndex, 0f, (1f - abs(incomingOffset)).coerceIn(0f, 1f))
+                    } else {
+                        val neighbor = state.pageIndex + direction * state.visiblePageCount
+                        val fadeCurrent = background == Color.Transparent && animate && direction != 0 && neighbor in chapter.pages.indices
+                        body(state.pageIndex, 0f, if (fadeCurrent) (1f - abs(pageOffset)).coerceIn(0f, 1f) else 1f)
+                        if(animate && direction != 0 && neighbor in chapter.pages.indices) {
+                            body(neighbor, 0f, abs(pageOffset).coerceIn(0f, 1f))
+                        }
                     }
-                    body(page, shift)
+                } else if(animate && outgoing != null) {
+                    val pageDirection = (state.pageIndex - outgoing).coerceIn(-1, 1)
+                    body(outgoing, (incomingOffset - pageDirection) * extent)
+                    body(state.pageIndex, incomingOffset * extent)
+                } else {
+                    val neighbor = state.pageIndex + direction * state.visiblePageCount
+                    if(direction != 0 && neighbor >= 0 && neighbor < chapter.pages.size) {
+                        body(neighbor, shift + direction * extent)
+                    }
+                    body(state.pageIndex, shift)
                 }
             }
         }
@@ -457,8 +513,7 @@ internal fun PageBody(
                     onLongClickLabel = "放大查看插图", onLongClick = { onExpandImage(model) }), contentAlignment = Alignment.Center) {
                     AsyncImage(request, "小说插图", Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                         onLoading = { failed = false }, onSuccess = { failed = false }, onError = { failed = true })
-                    if(failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("插图暂时无法加载", color = foreground)
+                    if(failed) IllustrationLoadError(model, foreground) {
                         AppTextButton(onClick = { retry++ }) { Text("重新加载插图", color = foreground) }
                     }
                 }

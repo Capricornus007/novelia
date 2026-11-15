@@ -13,6 +13,7 @@ import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.*
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.LibraryState
+import cc.novelia.app.data.model.ThemePreset
 import cc.novelia.app.files.importing.sharedDocumentUris
 import cc.novelia.app.launcher.observeLauncherSplashScreen
 import cc.novelia.app.ui.about.AboutScreen
@@ -48,6 +50,9 @@ import cc.novelia.app.ui.discover.RankScreen
 import cc.novelia.app.ui.downloads.DownloadsScreen
 import cc.novelia.app.ui.feedback.ObserveDownloadCelebrations
 import cc.novelia.app.ui.feedback.StickerSnackbarHost
+import cc.novelia.app.ui.feedback.LocalStickerPack
+import cc.novelia.app.ui.feedback.StickerPacks
+import cc.novelia.app.ui.feedback.asStickerPack
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.navigation.DISCOVER_ROUTE
 import cc.novelia.app.ui.navigation.RootDestinationLayout
@@ -61,6 +66,8 @@ import cc.novelia.app.ui.settings.WebDavSyncScreen
 import cc.novelia.app.ui.settings.WebDavServerScreen
 import cc.novelia.app.ui.settings.LibraryBackupScreen
 import cc.novelia.app.ui.settings.SettingsScreen
+import cc.novelia.app.ui.settings.CustomThemesScreen
+import cc.novelia.app.ui.settings.SystemTtsSettingsScreen
 import cc.novelia.app.ui.settings.ChapterCacheScreen
 import cc.novelia.app.ui.discover.KeywordLibraryScreen
 import cc.novelia.app.ui.shelf.AdaptiveLibraryScreen
@@ -72,6 +79,12 @@ import cc.novelia.app.ui.theme.AppInteractionMode
 import cc.novelia.app.ui.theme.appPageEnterTransition
 import cc.novelia.app.ui.theme.appPageExitTransition
 import cc.novelia.app.ui.theme.NoveliaTheme
+import cc.novelia.app.ui.theme.LocalThemeWallpaper
+import cc.novelia.app.ui.theme.LocalAmoledBlack
+import cc.novelia.app.ui.theme.LocalThemePreset
+import cc.novelia.app.ui.theme.themePaper
+import cc.novelia.app.ui.theme.ThemeBar
+import cc.novelia.app.ui.theme.themeBarBackground
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.tools.ToolsScreen
 import cc.novelia.app.ui.toolbar.*
@@ -89,10 +102,10 @@ import cc.novelia.app.ui.i18n.localizedText
 
 private data class AppAppearance(val theme: String, val amoledBlack: Boolean, val squareCorners: Boolean, val reducedMotion: Boolean, val eInk: Boolean, val eInkBooks: Set<String>,
     val screenButtons: Boolean, val hideStatusBar: Boolean, val bookStatusBars: Map<String, Boolean>,
-    val readerOrientation: String, val bookOrientations: Map<String, String>)
+    val readerOrientation: String, val bookOrientations: Map<String, String>, val stickerPackId: String, val preset: ThemePreset?)
 private fun LibraryState.appearance() = AppAppearance(theme, amoledBlack, squareCorners, reducedMotion || reader.eInkMode, reader.eInkMode,
     bookSettings.filterValues { it.eInkMode }.keys, reader.showEInkScreenButtons, reader.hideStatusBar, bookSettings.mapValues { it.value.hideStatusBar },
-    reader.resolvedOrientation, bookSettings.mapValues { it.value.resolvedOrientation })
+    reader.resolvedOrientation, bookSettings.mapValues { it.value.resolvedOrientation }, stickerPackId, themePresets.active)
 
 /**
  * Android 生命周期与 Compose 界面的连接点：等待应用初始化，装配主题、控制器和导航图。
@@ -128,8 +141,12 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = remember(app) { app.store.state.value.appearance() })
             val link by incoming.collectAsStateWithLifecycle()
             val sharedDocuments by incomingDocuments.collectAsStateWithLifecycle()
+            val localStickers by remember(app) { app.stickerPacks.state.map { it.packs }.distinctUntilChanged() }
+                .collectAsStateWithLifecycle(initialValue = remember(app) { app.stickerPacks.state.value.packs })
+            val stickerPacks = remember(localStickers) { StickerPacks.all + localStickers.map { it.asStickerPack() } }
             AppInteractionMode(appearance.eInk, appearance.reducedMotion) {
-            NoveliaTheme(appearance.theme, squareCorners = appearance.squareCorners, amoledBlack = appearance.amoledBlack) {
+            NoveliaTheme(appearance.theme, squareCorners = appearance.squareCorners, amoledBlack = appearance.amoledBlack,
+                preset = appearance.preset, imageFile = appearance.preset?.image?.let(app.store.customThemes::imageFile)) {
                 val nav = rememberNavController(); val scope = rememberCoroutineScope(); val snackbar = remember { SnackbarHostState() }
                 val source by app.bookSources.state.collectAsStateWithLifecycle()
                 val controller = remember(source.revision) { AppController(app, nav, scope, snackbar) }
@@ -140,6 +157,7 @@ class MainActivity : ComponentActivity() {
                 val edgeReader = remember { EdgeToolbarReaderState() }
                 CompositionLocalProvider(LocalBookSyncPresentation provides bookSync, LocalBookListPresentation provides bookList,
                     LocalAppOverlayRegistry provides overlays, LocalEdgeToolbarReaderState provides edgeReader,
+                    LocalStickerPack provides StickerPacks.resolve(appearance.stickerPackId, stickerPacks),
                     cc.novelia.app.ui.theme.LocalScreenPageButtons provides appearance.screenButtons) {
                 controller.pendingFavorite?.let { book ->
                     FavoriteSheet(controller, book, initialCloud = controller.pendingFavoriteCloud) { controller.pendingFavorite = null }
@@ -177,7 +195,6 @@ class MainActivity : ComponentActivity() {
                 cc.novelia.app.ui.reader.ReaderOrientation(route?.startsWith("reader/") == true,
                     appearance.bookOrientations[readingKey] ?: appearance.readerOrientation)
                 ObserveDownloadCelebrations(controller, route)
-                cc.novelia.app.ui.feedback.ObserveAppUpdates(controller, show = route?.startsWith("reader/") != true)
                 ObserveClipboardLinks(controller, externalLinkPending = link != null || sharedDocuments.isNotEmpty())
                 val roots = listOf("shelf", DISCOVER_ROUTE, "community", "profile")
                 fun switchTab(target: String) { nav.switchRootTab(target) }
@@ -190,13 +207,22 @@ class MainActivity : ComponentActivity() {
                 fun reportNavigationBarHeight(root: String): (Dp) -> Unit = { height ->
                     if(route?.startsWith(root) == true) navigationBarHeight = height
                 }
-                Scaffold(snackbarHost = {
+                Scaffold(modifier = Modifier.fillMaxSize().themePaper(MaterialTheme.colorScheme.background, LocalThemeWallpaper.current, anchorBars = true),
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = {
                     Box(Modifier.padding(bottom = if(route in roots) navigationBarHeight else 0.dp)) {
                         StickerSnackbarHost(snackbar)
                     }
                 }) { padding ->
                     // NavHost 的尺寸不随当前路由改变；各根页面自己持有侧栏/底栏。
                     val bottomPadding = PaddingValues(bottom = padding.calculateBottomPadding())
+                    // 编辑页等二级页面也有系统导航区，延续底栏材质直到手势条。
+                    if (route?.startsWith("reader/") != true && LocalThemePreset.current?.bottomBar?.enabled == true &&
+                        !LocalAmoledBlack.current && bottomPadding.calculateBottomPadding() > 0.dp) {
+                        val edge = themeBarBackground(ThemeBar.Bottom, NavigationBarDefaults.containerColor)
+                        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+                            Spacer(Modifier.fillMaxWidth().height(bottomPadding.calculateBottomPadding()).then(edge.modifier).background(edge.color))
+                        }
+                    }
                     Box(Modifier.fillMaxSize().padding(bottomPadding).consumeWindowInsets(bottomPadding)) {
                         val reducedMotion = appReducedMotion()
                         val travel = with(LocalDensity.current) { 24.dp.roundToPx() }
@@ -267,6 +293,8 @@ class MainActivity : ComponentActivity() {
                             composable("forum-blacklist") { ForumBlacklistScreen(controller) }
                             composable("forum-rules") { ForumRulesScreen(controller) }
                             composable("settings?section={section}") { entry -> SettingsScreen(controller, entry.arguments?.getString("section")) }
+                            composable("sticker-packs") { cc.novelia.app.ui.settings.StickerPackScreen(controller) }
+                            composable("custom-themes") { CustomThemesScreen(controller) }
                             composable("edge-toolbar") { EdgeToolbarSettingsScreen(controller) }
                             composable("edge-toolbar-edit") { EdgeToolbarEditorScreen(controller) }
                             composable("backup") { LibraryBackupScreen(controller) }
@@ -276,6 +304,7 @@ class MainActivity : ComponentActivity() {
                             // 外层已留出导航栏空间；同步页面本身也可独立处理系统边距。
                             composable("webdav") { Box(Modifier.consumeWindowInsets(WindowInsets.navigationBars)) { WebDavSyncScreen(controller) } }
                             composable("webdav-server") { Box(Modifier.consumeWindowInsets(WindowInsets.navigationBars)) { WebDavServerScreen(controller) } }
+                            composable("tts-settings") { SystemTtsSettingsScreen(controller) }
                             composable("updates") { BookUpdatesScreen(controller) }
                             composable("downloads") { DownloadsScreen(controller) }
                             composable("tools") { ToolsScreen(controller) }

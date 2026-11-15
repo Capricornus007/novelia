@@ -49,9 +49,8 @@ import cc.novelia.app.data.sync.syncFailureMessage
 import cc.novelia.app.data.sync.synchronizePending
 import cc.novelia.app.data.sync.updateCloudPending
 import cc.novelia.app.ui.components.base.friendlyMessage
-import cc.novelia.app.ui.feedback.MidoriSticker
+import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.feedback.StickerSnackbarVisuals
-import cc.novelia.app.ui.i18n.localizedText
 import cc.novelia.app.ui.reader.ReaderTocState
 import java.io.IOException
 import java.util.UUID
@@ -61,6 +60,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
+import cc.novelia.app.ui.i18n.localizedText
 
 /**
  * 页面共享的导航和业务调用入口，将 Compose 事件连接到应用级服务。
@@ -88,7 +88,8 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         return listOf("forum-categories", source.source, source.sourceRevision, store.cacheGeneration.value)
     }
     internal suspend fun categories(): List<ForumCategory> = uiResults.categories.load(categoriesKey()) { forumApi.categories() }
-    internal fun foldersKey(): Any = listOf(session.capture(), store.cacheGeneration.value)
+    internal fun foldersKey(binding: SessionBinding = session.capture(), generation: Long = store.cacheGeneration.value): Any =
+        listOf(binding, generation)
     internal suspend fun folders(): CloudFolders = uiResults.folders.load(foldersKey()) { api.get<CloudFolders>("user/favored") }
     internal suspend fun webDetail(ref: BookRef, forceNetwork: Boolean = false): WebDetail {
         val key = detailKey("novel/${ref.key}")
@@ -250,17 +251,17 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         if(snackbar.showSnackbar(localizedText(text), actionLabel = actionLabel?.let(::localizedText), withDismissAction = actionLabel != null,
                 duration = if(actionLabel == null) SnackbarDuration.Short else SnackbarDuration.Long) == SnackbarResult.ActionPerformed) onAction()
     } }
-    fun celebrate(text: String, sticker: MidoriSticker, actionLabel: String? = null, onAction: () -> Unit = {}) {
+    fun celebrate(text: String, sticker: Sticker, actionLabel: String? = null, onAction: () -> Unit = {}) {
         celebration?.cancel()
         celebration = scope.launch {
             if(snackbar.showSnackbar(StickerSnackbarVisuals(localizedText(text), sticker, actionLabel = actionLabel?.let(::localizedText),
                     duration = if(actionLabel == null) SnackbarDuration.Short else SnackbarDuration.Long)) == SnackbarResult.ActionPerformed) onAction()
         }
     }
-    fun action(success: String? = null, sticker: MidoriSticker? = null, block: suspend () -> Unit) { scope.launch(Dispatchers.Main.immediate) {
-        try { block(); success?.let { if(sticker != null) celebrate(it, sticker) else message(it) } }
+    fun action(success: String? = null, sticker: Sticker? = null, block: suspend () -> Unit) { scope.launch(Dispatchers.Main.immediate) {
+        try { block(); success?.let { if(sticker != null) celebrate(it, sticker) else snackbar.showSnackbar(localizedText(it)) } }
         catch(e: kotlinx.coroutines.CancellationException) { throw e }
-        catch(e: Exception) { message(e.friendlyMessage()) }
+        catch(e: Exception) { snackbar.showSnackbar(localizedText(e.friendlyMessage())) }
     } }
     fun requireLogin(action: () -> Unit) { if(session.profile.value == null) { afterLogin = action; go("login") } else action() }
     fun requireForumLogin(action: () -> Unit) { if(forumSession.profile.value == null) { afterLogin = action; go("forum-login") } else action() }

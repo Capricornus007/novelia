@@ -60,6 +60,31 @@ fun runEchCommand(command: List<String>, environment: Map<String, String> = empt
     return output.toString()
 }
 
+/**
+ * 比較 Go 版號：主次修補三段數字逐段比大小，devel 後綴視為該段的最大值
+ * （1.28-devel 應大於 1.28.0，因為它就是 1.28 的開發主線）。
+ */
+fun compareGoVersions(a: String, b: String): Int {
+    fun parse(v: String): Triple<List<Int>, Boolean, String> {
+        val devel = v.contains("devel")
+        val core = v.substringBefore('-')
+        val nums = core.split('.').map { it.toIntOrNull() ?: 0 }
+        return Triple(nums, devel, v)
+    }
+    val (an, ad, _) = parse(a)
+    val (bn, _, _) = parse(b)
+    for (i in 0 until maxOf(an.size, bn.size)) {
+        val x = an.getOrElse(i) { 0 }
+        val y = bn.getOrElse(i) { 0 }
+        if (x != y) return x.compareTo(y)
+    }
+    // 數字完全相同時，devel 視為「更靠前的主線」＝更大。
+    return when {
+        ad -> 1
+        else -> 0
+    }
+}
+
 fun echEnvironment(): Map<String, String> {
     val go = echGo.get()
     check(go.isFile) {
@@ -68,8 +93,15 @@ fun echEnvironment(): Map<String, String> {
     val version = runEchCommand(listOf(go.absolutePath, "version"), mapOf(
         "GOTOOLCHAIN" to "local", "GOPROXY" to "off", "GOSUMDB" to "off"
     )).trim()
-    check(version.startsWith("go version go$echGoVersion ")) {
-        "ECH requires Go $echGoVersion, found: $version. Set -PechGoHome=<Go $echGoVersion directory>."
+    // 鎖定版號是**最低要求**而不是等值要求：Go 的相容性承諾保證更新的工具鏈
+    // 能編譯同一個 module，因此 1.28／1.29 甚至 devel 都應該放行（用戶 2026-11-16
+    // 裁定「讓項目跟着尖端走去」，不要為了遷就舊 pin 去偽裝工具鏈版本）。
+    // CI 由 setup-go 依 native/ech/go.mod 安裝鎖定版；本機可用任意 >= 的版本。
+    val foundVersion = Regex("go version go(\\S+)").find(version)?.groupValues?.get(1)
+        ?: error("ECH 無法從 Go 輸出解析版本：$version")
+    check(compareGoVersions(foundVersion, echGoVersion) >= 0) {
+        "ECH requires Go >= $echGoVersion, found: $version. " +
+            "Install a newer toolchain or set -PechGoHome=<Go directory>."
     }
     val module = echRoot.resolve("go.mod").readText()
     check(Regex("(?m)^go\\s+${Regex.escape(echGoVersion)}\\s*$").containsMatchIn(module)) {

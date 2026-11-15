@@ -61,6 +61,8 @@ object WebDavProjection {
             before.reducedMotion != after.reducedMotion || before.historyPaused != after.historyPaused ||
             before.blockedBooks != after.blockedBooks || before.blockedTags != after.blockedTags || before.blockedAuthors != after.blockedAuthors ||
             before.blockedUsers != after.blockedUsers || before.hideNovelComments != after.hideNovelComments ||
+            before.hideUnavailableComments != after.hideUnavailableComments || before.hideLocalFavorites != after.hideLocalFavorites ||
+            before.hideCloudFavorites != after.hideCloudFavorites ||
             before.autoCollapseCloudFilters != after.autoCollapseCloudFilters || before.autoSaveCloudFavoritesLocally != after.autoSaveCloudFavoritesLocally ||
             before.clipboardLinkHints != after.clipboardLinkHints || before.keywordLimit != after.keywordLimit) add(SyncDomain.SETTINGS)
     }
@@ -93,6 +95,8 @@ object WebDavProjection {
             "theme" to JsonPrimitive(state.theme), "interfaceLanguage" to JsonPrimitive(state.interfaceLanguage),
             "reducedMotion" to JsonPrimitive(state.reducedMotion),
             "historyPaused" to JsonPrimitive(state.historyPaused), "hideNovelComments" to JsonPrimitive(state.hideNovelComments),
+            "hideUnavailableComments" to JsonPrimitive(state.hideUnavailableComments),
+            "hideLocalFavorites" to JsonPrimitive(state.hideLocalFavorites), "hideCloudFavorites" to JsonPrimitive(state.hideCloudFavorites),
             "autoCollapseCloudFilters" to JsonPrimitive(state.autoCollapseCloudFilters),
             "autoSaveCloudFavoritesLocally" to JsonPrimitive(state.autoSaveCloudFavoritesLocally),
             "clipboardLinkHints" to JsonPrimitive(state.clipboardLinkHints), "keywordLimit" to (state.keywordLimit?.let(::JsonPrimitive) ?: JsonNull)
@@ -106,7 +110,7 @@ object WebDavProjection {
     }
 
     private fun reader(settings: ReaderSettings, includeDevicePreferences: Boolean = false): JsonObject {
-        val encoded = json.encodeToJsonElement(ReaderSettings.serializer(), settings).jsonObject
+        val encoded = withoutNightFonts(json.encodeToJsonElement(ReaderSettings.serializer(), settings).jsonObject)
         val portable = encoded.filterKeys { it in portableReaderFields }
         val device = encoded.filterKeys { it in deviceReaderFields }.mapValues { (field, value) ->
             if(field in setOf("beforeEInk", "eInkPreferences") && value is JsonObject)
@@ -115,6 +119,27 @@ object WebDavProjection {
         // 模式开关与该模式的当前配置一起参与冲突选择，避免普通模式收到另一端电子纸的透明度或字号。
         val activeMode = JsonObject(encoded.filterKeys { it in WebDavSchema.readerModeFields })
         return JsonObject(if (includeDevicePreferences) portable + ("devicePreferences" to JsonObject(device + ("activeModeSettings" to activeMode))) else portable)
+    }
+
+    private fun withoutNightFonts(value: JsonObject): JsonObject = JsonObject(value.filterNot { (field, child) -> field == "typographyDp" && child == JsonNull }.mapValues { (field, child) ->
+        when {
+            field == "nightPreset" && child is JsonObject -> JsonObject(child.filter { (key, item) -> key !in setOf("fontFamily", "customFont") && !(key == "typographyDp" && item == JsonNull) })
+            field in setOf("beforeEInk", "eInkPreferences") && child is JsonObject -> withoutNightFonts(child)
+            else -> child
+        }
+    })
+
+    private fun withLocalNightFonts(local: JsonObject, incoming: JsonObject): JsonObject {
+        val compatible = if("typographyDp" !in incoming && "typographyDp" in local) JsonObject(incoming + ("typographyDp" to local.getValue("typographyDp"))) else incoming
+        return JsonObject(compatible.mapValues { (field, child) ->
+        when {
+            field == "nightPreset" && child is JsonObject -> JsonObject(withLocalNightFonts(local[field] as? JsonObject ?: JsonObject(emptyMap()), child) +
+                (local[field] as? JsonObject).orEmpty().filterKeys { it in setOf("fontFamily", "customFont") })
+            field in setOf("beforeEInk", "eInkPreferences") && child is JsonObject ->
+                withLocalNightFonts(local[field] as? JsonObject ?: local, child)
+            else -> child
+        }
+        })
     }
 
     private fun favorites(state: LibraryState): Map<String, JsonObject> = buildMap {
@@ -132,7 +157,7 @@ object WebDavProjection {
             val book = json.encodeToJsonElement(BookCard.serializer(), portable).jsonObject.filterKeys { it in portableBookFields }
             put(saved.book.ref.key, mapOf("book" to JsonObject(book),
                 "folderId" to JsonPrimitive(saved.folderId ?: folderIds[saved.folder] ?: DEFAULT_FOLDER_ID),
-                "pinned" to JsonPrimitive(saved.pinned), "status" to JsonPrimitive(saved.status), "addedAt" to JsonPrimitive(saved.addedAt)).asObject())
+                "pinned" to JsonPrimitive(saved.pinned), "status" to WebDavReadingStatus.encode(saved), "addedAt" to JsonPrimitive(saved.addedAt)).asObject())
         }
     }
 
@@ -245,6 +270,8 @@ object WebDavProjection {
             blockedBooks = state.blockedBooks.filterNot(::isNetworkKey).toSet() + blocked("book"),
             blockedTags = blocked("tag"), blockedAuthors = blocked("author"),
             blockedUsers = blocked("user"), hideNovelComments = bool("hideNovelComments", state.hideNovelComments),
+            hideUnavailableComments = bool("hideUnavailableComments", state.hideUnavailableComments),
+            hideLocalFavorites = bool("hideLocalFavorites", state.hideLocalFavorites), hideCloudFavorites = bool("hideCloudFavorites", state.hideCloudFavorites),
             autoCollapseCloudFilters = bool("autoCollapseCloudFilters", state.autoCollapseCloudFilters),
             autoSaveCloudFavoritesLocally = bool("autoSaveCloudFavoritesLocally", state.autoSaveCloudFavoritesLocally),
             clipboardLinkHints = bool("clipboardLinkHints", state.clipboardLinkHints),
@@ -266,8 +293,8 @@ object WebDavProjection {
                     JsonObject(previous + value.filterKeys { it in WebDavSchema.readerModeFields } + localFont)
                 } else value
             }
-        return json.decodeFromJsonElement(ReaderSettings.serializer(), JsonObject(
-            encodedLocal + remote.filterKeys { it in portableReaderFields } + preferences + activeMode))
+        return json.decodeFromJsonElement(ReaderSettings.serializer(), withLocalNightFonts(encodedLocal, JsonObject(
+            encodedLocal + remote.filterKeys { it in portableReaderFields } + preferences + activeMode)))
     }
 
     private fun applyFavorites(state: LibraryState, records: Map<String, JsonObject>): LibraryState {
@@ -294,7 +321,9 @@ object WebDavProjection {
                 // 原站关系与本机分卷整理状态不由 WebDAV 改写。
                 book = book.copy(favored = old?.book?.favored, cloudReading = old?.book?.cloudReading),
                 folder = names.getValue(folderId), folderId = folderId, pinned = fields.getValue("pinned").jsonPrimitive.booleanOrNull!!,
-                status = fields.getValue("status").jsonPrimitive.content, addedAt = fields.getValue("addedAt").jsonPrimitive.longOrNull!!)
+                status = WebDavReadingStatus.status(fields.getValue("status")),
+                readingStatusControl = WebDavReadingStatus.control(fields.getValue("status")),
+                addedAt = fields.getValue("addedAt").jsonPrimitive.longOrNull!!)
         }
         return state.copy(books = localBooks + remote, folders = folders, folderIds = folderIds)
     }

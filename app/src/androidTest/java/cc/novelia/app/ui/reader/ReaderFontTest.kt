@@ -1,13 +1,17 @@
 package cc.novelia.app.ui.reader
 
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.graphics.Typeface
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,6 +21,7 @@ import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import cc.novelia.app.data.model.ReaderCustomFont
 import cc.novelia.app.data.model.ReaderSettings
+import cc.novelia.app.data.model.ReaderTypographyDp
 import cc.novelia.app.reader.*
 import cc.novelia.app.ui.theme.NoveliaTheme
 import cc.novelia.app.ui.theme.AppInteractionMode
@@ -31,6 +36,56 @@ import java.io.File
 class ReaderFontTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun scrollRichTextAndBothPagersKeepTheSameGlyphSizeWithSystemFontScaling() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var scale by mutableFloatStateOf(1f)
+        var settings by mutableStateOf(ReaderSettings(fontFamily = "monospace", indent = false,
+            typographyDp = ReaderTypographyDp(32f, 12f, 1f)))
+        var secondary by mutableStateOf(false)
+        var textDensity: Density = Density(1f)
+        var richLayout: android.text.StaticLayout? = null
+        val sample = "MM\nMM"
+        compose.setContent { NoveliaTheme("light") {
+            val density = remember(scale) { Density(context.createConfigurationContext(
+                Configuration(context.resources.configuration).apply { fontScale = scale })) }
+            textDensity = density
+            CompositionLocalProvider(LocalDensity provides density) {
+                Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                    Box(Modifier.testTag("font-plain")) {
+                        ReaderTextParagraph(ReadingParagraph(0, listOf(TextPart(sample, "gpt", secondary = secondary))),
+                            settings, settings, Color.Black, {}, {}, null) { _, _ -> }
+                    }
+                    ReaderInlineText(TextPart(sample, "gpt", secondary = secondary), settings, Color.Black,
+                        {}, {}, {}, emptyList(), emptyList()) { layout, _ -> richLayout = layout }
+                }
+            }
+        } }
+        for(fontScale in listOf(1f, 1.3f, 2f)) for(size in listOf(32f, 64f)) for(isSecondary in listOf(false, true))
+            for(gap in listOf(0f, 12f, 48f)) {
+            compose.runOnIdle { scale = fontScale; settings = settings.copy(typographyDp = ReaderTypographyDp(size, gap, 1f)); secondary = isSecondary }
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNode(hasText(sample) and hasAnyAncestor(hasTestTag("font-plain")), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val scrollWidth = results.single().getBoundingBox(0).width
+            val native = measureEInkChapter(listOf(ReadingParagraph(0, listOf(TextPart(sample, "gpt", secondary = isSecondary)))),
+                settings, 1000, 1000, textDensity, Typeface.MONOSPACE).layouts.getValue(0)
+            assertEquals("分页字形应与滚动一致：$fontScale/$size/$isSecondary", scrollWidth,
+                native.getPrimaryHorizontal(1) - native.getPrimaryHorizontal(0), 1f)
+            assertEquals("EPUB 字形应与滚动一致", scrollWidth,
+                richLayout!!.getPrimaryHorizontal(1) - richLayout!!.getPrimaryHorizontal(0), 1f)
+            val partSize = settings.typographyDp!!.partFontSize(isSecondary)
+            assertEquals(with(textDensity) { partSize.dp.toPx() }, richLayout!!.paint.textSize, .01f)
+            assertEquals("字距应保持固定 dp", with(textDensity) { 1.dp.toPx() }, richLayout!!.paint.textSize * richLayout!!.paint.letterSpacing, .01f)
+            val expected = readerLineHeightPx(with(textDensity) { partSize.dp.toPx() }, with(textDensity) { gap.dp.toPx() }).toFloat()
+            assertEquals("滚动行高应为字号加行距：$fontScale/$size/$isSecondary/$gap", expected,
+                results.single().getLineBaseline(1) - results.single().getLineBaseline(0), 1f)
+            assertEquals("分页行高应与滚动一致", expected,
+                (native.getLineBaseline(1) - native.getLineBaseline(0)).toFloat(), 1f)
+            assertEquals("EPUB 行高应与滚动一致", expected,
+                (richLayout!!.getLineBaseline(1) - richLayout!!.getLineBaseline(0)).toFloat(), 1f)
+        }
+    }
+
     @Test fun fontChoicePreviewsAndCanRestoreTheBookDefaultWithoutChangingOtherSettings() {
         val defaults = ReaderSettings(fontFamily = "serif", fontSize = 23f)
         var settings by mutableStateOf(defaults.copy(fontFamily = "monospace"))
@@ -38,7 +93,7 @@ class ReaderFontTest {
             ReaderPreferences(settings, perBook = true, defaultSettings = defaults) { settings = it }
         } } }
         saveTestScreenshot("reader-font-entry-light.png")
-        compose.onNodeWithTag("reader-font-settings").performClick()
+        compose.onNodeWithTag("reader-font-settings").performScrollTo().performClick()
         compose.onNodeWithTag("reader-font-option-system").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("system", settings.fontFamily); assertEquals(23f, settings.fontSize) }
         compose.onNodeWithTag("reader-font-option-system").assertIsSelected()
@@ -46,7 +101,7 @@ class ReaderFontTest {
         compose.onNodeWithTag("reader-font-preview").assertIsDisplayed()
         saveTestScreenshot("reader-font-options.png")
         compose.onNodeWithContentDescription("恢复默认阅读字体").performClick()
-        compose.runOnIdle { assertEquals(defaults, settings) }
+        compose.runOnIdle { assertEquals(defaults.copy(typographyDp = settings.typographyDp, nightPreset = settings.nightPreset), settings) }
         compose.onNodeWithText("完成").performClick()
         compose.onNodeWithTag("reader-font-settings").assertTextContains("衬线")
     }
@@ -99,12 +154,12 @@ class ReaderFontTest {
             val layout = layouts.single()
             kotlin.math.abs(layout.getBoundingBox(0).width - layout.getBoundingBox(5).width) < .1f
         }
-        val mono = measureEInkChapter(paragraphs, settings, 300, 300, 1f, 1f, Typeface.MONOSPACE)
+        val mono = measureEInkChapter(paragraphs, settings, 300, 300, Density(1f), Typeface.MONOSPACE)
         assertEquals(Typeface.MONOSPACE, mono.layouts.getValue(0).paint.typeface)
         state.install(mono.pages, paragraphs)
         state.move(1)
         val anchor = state.textOffset
-        val serif = measureEInkChapter(paragraphs, settings.copy(fontFamily = "serif"), 300, 300, 1f, 1f, Typeface.SERIF)
+        val serif = measureEInkChapter(paragraphs, settings.copy(fontFamily = "serif"), 300, 300, Density(1f), Typeface.SERIF)
         state.install(serif.pages, paragraphs)
         assertEquals(pageForAnchor(serif.pages, 0, anchor), state.pageIndex)
         val monoPaint = mono.layouts.getValue(0).paint

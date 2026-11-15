@@ -98,8 +98,6 @@ import cc.novelia.app.ui.i18n.Icon
                     onChange = c.app.ech::setEnabled)
             }
             item(key = "network-diagnostics") { ProfileMenuRow("网络诊断与日志", "检查连接、复现问题并导出日志", Icons.Outlined.Wifi, { echSettings = true }) }
-            item { ProfileSectionTitle("应用更新") }
-            item(key = "app-updates") { ProfileToggle("启动时检查应用更新", "关闭后仍可在帮助与关于中手动检查", state.autoCheckAppUpdates) { value -> c.store.update { it.copy(autoCheckAppUpdates = value) } } }
             if(account != null && pending.isNotEmpty()) {
                 item { ProfileSectionTitle("待同步操作 · ${pending.size}") }
                 items(pending, key = { "pending-${it.id}" }) { action ->

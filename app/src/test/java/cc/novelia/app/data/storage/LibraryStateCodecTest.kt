@@ -1,5 +1,6 @@
 package cc.novelia.app.data.storage
 
+import cc.novelia.app.data.catalog.withSavedSearchPage
 import cc.novelia.app.data.model.LibraryState
 import cc.novelia.app.data.model.Position
 import java.nio.file.Files
@@ -12,6 +13,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryStateCodecTest {
+    @Test fun automaticallyUpdatedSavedSearchPagesSurvivePartitionedRestart() {
+        val directory = Files.createTempDirectory("saved-search-pages").toFile()
+        try {
+            fun codec() = LibraryStateCodec(directory, { it.readText(Charsets.UTF_8) }, { file, text -> file.writeText(text, Charsets.UTF_8) })
+            val first = cc.novelia.app.data.catalog.SavedSearchPreset(id = "first", name = "第一套", query = "魔法")
+            val second = first.copy(id = "second", name = "第二套", lastPage = 4)
+            var state = LibraryState(rememberSavedSearchPage = true, savedSearchPresets = listOf(first, second))
+            val running = codec()
+            running.encode(state)
+            state = state.withSavedSearchPage(first.id, first, 5).withSavedSearchPage(first.id, first, 6)
+            val restored = codec().decode(running.encode(state))
+            assertTrue(restored.rememberSavedSearchPage)
+            assertEquals(listOf(6, 4), restored.savedSearchPresets.map { it.lastPage })
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun automaticReadingManagementAndDeviceSwitchSurvivePartitionedRestart() {
+        val directory = Files.createTempDirectory("reading-status-codec").toFile()
+        try {
+            fun codec() = LibraryStateCodec(directory, { it.readText(Charsets.UTF_8) }, { file, text -> file.writeText(text, Charsets.UTF_8) })
+            val ref = cc.novelia.app.data.model.BookRef("local", "status-book")
+            val saved = cc.novelia.app.data.model.SavedBook(cc.novelia.app.data.model.BookCard(ref, "手动保护"), status = "想读",
+                readingStatusControl = cc.novelia.app.data.model.ReadingStatusControl(false, "manual-revision", setOf("old-automatic")))
+            val state = LibraryState(books = listOf(saved), autoReadingStatus = false, autoReadingStatusRevision = "toggle-revision")
+            val running = codec()
+            val encoded = running.encode(state)
+            assertEquals(state, codec().decode(encoded))
+            val legacy = LibraryState(books = listOf(saved.copy(readingStatusControl = null)))
+            assertNull(codec().decode(appJson.encodeToString(legacy)).books.single().readingStatusControl)
+        } finally { directory.deleteRecursively() }
+    }
+    @Test fun stickerPackSelectionSurvivesRestartAndOnlyChangesTheCorePartition() {
+        val directory = Files.createTempDirectory("sticker-pack").toFile()
+        try {
+            fun codec() = LibraryStateCodec(directory, { it.readText(Charsets.UTF_8) }, { file, text -> file.writeText(text, Charsets.UTF_8) })
+            val running = codec()
+            val original = LibraryState()
+            val first = running.encode(original)
+            val selected = original.copy(stickerPackId = "future-pack")
+            val second = running.encode(selected)
+            assertEquals(selected, codec().decode(second))
+            assertEquals(parts(first).filterKeys { it != "core" }, parts(second).filterKeys { it != "core" })
+            assertNotEquals(parts(first)["core"], parts(second)["core"])
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun readingStatisticsUseReadingPartitionAndSurviveRestart() {
         val directory = Files.createTempDirectory("reading-statistics").toFile()
         try {

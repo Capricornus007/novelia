@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -17,6 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import cc.novelia.app.data.model.ReaderSettings
+import cc.novelia.app.data.model.ThemePreset
+import java.io.File
 
 internal fun android.content.Context.activityOrNull(): android.app.Activity? {
     var current = this
@@ -70,6 +73,7 @@ private val AmoledColors = DarkColors.copy(
 
 /** 表达实际生效的纯黑主题，浅色模式下即使偏好已开启也保持 false。 */
 internal val LocalAmoledBlack = staticCompositionLocalOf { false }
+internal val LocalAppDark = staticCompositionLocalOf { false }
 
 /** 正文阅读配色独立于偏好设置和其他弹层使用的应用主题。 */
 internal data class ReaderColors(val background: Color, val foreground: Color, val toolbar: Color)
@@ -79,10 +83,15 @@ private val ReaderLightColors = ReaderColors(Color(0xFFE8F2E5), Color(0xFF263C2B
 private val ReaderDarkColors = ReaderColors(DarkColors.surface, DarkColors.onSurface,
     lerp(DarkColors.surface, Color.Black, .55f))
 
-internal fun readerColors(settings: ReaderSettings, appColors: ColorScheme): ReaderColors =
-    if(settings.resolvedTheme == "custom") settings.resolvedCustomColors.let {
+internal fun readerColors(settings: ReaderSettings, appColors: ColorScheme, customApp: Boolean = false): ReaderColors =
+    if (customApp && settings.resolvedTheme == "system") {
+        ReaderColors(appColors.background, appColors.onBackground,
+            if (appColors.background == Color.Black) Color.Black else appColors.surfaceContainerHigh)
+    } else if(settings.resolvedTheme == "custom") settings.resolvedCustomColors.let {
         ReaderColors(Color(0xFF000000L or it.background), Color(0xFF000000L or it.text), Color(0xFF000000L or it.toolbar))
     } else readerColors(settings.resolvedTheme, appColors)
+
+internal fun nightReaderColors(settings: ReaderSettings): ReaderColors = readerColors(settings, DarkColors)
 
 internal fun readerColors(theme: String, appColors: ColorScheme): ReaderColors = when(theme) {
     "paper" -> ReaderColors(Color(0xFFF4ECD8), Color(0xFF282E27), Color(0xFFDED2B8))
@@ -96,6 +105,20 @@ internal fun readerColors(theme: String, appColors: ColorScheme): ReaderColors =
     }
 }
 
+/** 夜间阅读的主题作用域包括正文、目录及所有后续弹层，不改变应用主题。 */
+@Composable internal fun ReaderNightTheme(enabled: Boolean, eInk: Boolean = false, content: @Composable () -> Unit) {
+    val colors = when {
+        enabled -> DarkColors
+        eInk && LocalThemePreset.current != null -> baseAppColors(LocalAppDark.current, LocalAmoledBlack.current)
+        else -> MaterialTheme.colorScheme
+    }
+    CompositionLocalProvider(LocalAmoledBlack provides (LocalAmoledBlack.current && !enabled),
+        LocalThemePreset provides LocalThemePreset.current.takeUnless { enabled || eInk },
+        LocalThemeWallpaper provides LocalThemeWallpaper.current.takeUnless { enabled || eInk }) {
+        MaterialTheme(colorScheme = colors, content = content)
+    }
+}
+
 @Composable internal fun ReaderPageTheme(monochrome: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if(monochrome) lightColorScheme(primary = Color.Black, onPrimary = Color.White,
         surface = Color.White, onSurface = Color.Black, background = Color.White, onBackground = Color.Black,
@@ -103,17 +126,27 @@ internal fun readerColors(theme: String, appColors: ColorScheme): ReaderColors =
         content = content)
 }
 
-@Composable fun NoveliaTheme(theme: String, squareCorners: Boolean = false, amoledBlack: Boolean = false, content: @Composable () -> Unit) {
+internal fun baseAppColors(dark: Boolean, amoled: Boolean) = when {
+    !dark -> LightColors
+    amoled -> AmoledColors
+    else -> DarkColors
+}
+
+@Composable fun NoveliaTheme(theme: String, squareCorners: Boolean = false, amoledBlack: Boolean = false,
+    preset: ThemePreset? = null, imageFile: File? = null, content: @Composable () -> Unit) {
     val dark = theme == "dark" || (theme == "system" && isSystemInDarkTheme())
-    val colors = when {
-        !dark -> LightColors
-        amoledBlack -> AmoledColors
-        else -> DarkColors
+    val custom = if (LocalEInkMode.current) null else preset
+    val black = dark && amoledBlack
+    val colors = remember(custom, dark, black) {
+        if (custom == null) baseAppColors(dark, black) else customColorScheme(custom, dark, black)
     }
+    val wallpaper = rememberThemeWallpaper(custom.takeUnless { black }, imageFile)
+    val lightBars = colors.onSurface.luminance() < colors.surface.luminance()
     val view = LocalView.current
     val activity = LocalContext.current.activityOrNull()
-    SideEffect { activity?.let { WindowCompat.getInsetsController(it.window, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } } }
-    CompositionLocalProvider(LocalSquareCorners provides squareCorners, LocalAmoledBlack provides (dark && amoledBlack)) {
+    SideEffect { activity?.let { WindowCompat.getInsetsController(it.window, view).apply { isAppearanceLightStatusBars = lightBars; isAppearanceLightNavigationBars = lightBars } } }
+    CompositionLocalProvider(LocalSquareCorners provides squareCorners, LocalAmoledBlack provides black,
+        LocalAppDark provides dark, LocalThemePreset provides custom, LocalThemeWallpaper provides wallpaper) {
     MaterialTheme(colorScheme = colors, shapes = if(squareCorners) SquareShapes else DefaultShapes, typography = Typography(
         headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
         titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 30.sp),

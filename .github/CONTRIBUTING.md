@@ -1,6 +1,6 @@
 # 参与贡献
 
-客户端缺陷和建议提交到 [Issues](https://github.com/nobYoQ/novelia/issues)。较大的功能或架构调整先讨论范围；原站内容、账号和服务端权限问题联系原站。漏洞按 [SECURITY.md](SECURITY.md) 私密报告。
+客户端缺陷和建议提交到 [Issues](https://github.com/Capricornus007/novelia/issues)。较大的功能或架构调整先讨论范围；原站内容、账号和服务端权限问题联系原站。漏洞按 [SECURITY.md](SECURITY.md) 私密报告。
 
 ## 开始开发
 

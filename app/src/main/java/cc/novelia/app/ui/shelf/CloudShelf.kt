@@ -20,6 +20,7 @@ import cc.novelia.app.data.catalog.providers
 import cc.novelia.app.data.auth.SessionChangedException
 import cc.novelia.app.data.library.removeCloudFavorites
 import cc.novelia.app.data.library.withCloudFavoritesAddedLocally
+import cc.novelia.app.data.library.withCloudFavoritesAddedByCloudFolders
 import cc.novelia.app.data.library.withCloudReadingMetadata
 import cc.novelia.app.data.model.BookCard
 import cc.novelia.app.data.model.BookRef
@@ -30,7 +31,9 @@ import cc.novelia.app.data.model.Folder
 import cc.novelia.app.data.network.ALL_CLOUD_FAVORITES
 import cc.novelia.app.data.network.CloudWebFilter
 import cc.novelia.app.data.network.cloudFavorites
+import cc.novelia.app.data.network.allCloudFavorites
 import cc.novelia.app.data.network.cloudFolderChoices
+import cc.novelia.app.data.network.resolveCloudFavoriteFolders
 import cc.novelia.app.ui.components.base.AsyncContent
 import cc.novelia.app.ui.components.base.CachedAsyncContent
 import cc.novelia.app.ui.components.base.rememberCachedListState
@@ -76,12 +79,14 @@ import cc.novelia.app.ui.i18n.Icon
     var bulkBusy by remember { mutableStateOf(false) }
     var bulkProgress by remember { mutableIntStateOf(0) }
     var bulkLocal by remember { mutableStateOf<List<BookCard>?>(null) }
+    var bulkImport by remember { mutableStateOf<Boolean?>(null) }
+    var importProgress by remember { mutableStateOf<String?>(null) }
     var bulkRemoval by remember { mutableStateOf<Pair<String, List<BookCard>>?>(null) }
     SideEffect { onSelectionStateChanged(active && managing, bulkBusy) }
     DisposableEffect(onSelectionStateChanged) { onDispose { onSelectionStateChanged(false, false) } }
     BackHandler(active && managing) { if(!bulkBusy) { managing = false; selection = emptyMap() } }
     LaunchedEffect(active) {
-        if(!active) { managing = false; selection = emptyMap(); expanded = false; bulkLocal = null; bulkRemoval = null }
+        if(!active) { managing = false; selection = emptyMap(); expanded = false; bulkLocal = null; bulkImport = null; bulkRemoval = null }
     }
     // 行内重试或后台重试可能独立于本页菜单回调完成；
     // 成功后刷新远端结果，由 AsyncContent 保留当前视口。
@@ -92,6 +97,41 @@ import cc.novelia.app.ui.i18n.Icon
     val path = if (kind == 0) "user/favored-web" else "user/favored-wenku"
     val filter = CloudWebFilter(submitted, source, type, level, translate)
     fun submit() { if(!bulkBusy) { submitted = query.trim(); page = 0; focus.clearFocus() } }
+    fun importBooks(folder: String?, selected: List<BookCard>? = null, wenku: Boolean = false) {
+        val importBinding = c.session.capture()
+        val kindLabel = if(wenku) "文库小说" else "网络小说"
+        bulkLocal = null; bulkImport = null; bulkBusy = true; expanded = false
+        importProgress = if(selected == null) "正在读取全部云端$kindLabel…" else "正在加入本地书架…"
+        c.action {
+            try {
+                if(importBinding.account != account) throw SessionChangedException()
+                val books = selected?.distinctBy { it.ref } ?: c.api.allCloudFavorites(wenku,
+                    validate = { c.session.ensureCurrent(importBinding) }) {
+                    importProgress = "正在读取$kindLabel · 第 ${it.pagesRead} / ${it.pageCount} 页，已读取 ${it.booksRead} 本…"
+                }
+                val grouped = if(folder == null && books.isNotEmpty()) {
+                    importProgress = "正在确认云端收藏夹…"
+                    c.api.resolveCloudFavoriteFolders(books, validate = { c.session.ensureCurrent(importBinding) }) {
+                        importProgress = "正在确认云端收藏夹 · 已确认 $it / ${books.size} 本…"
+                    }
+                } else null
+                c.session.ensureCurrent(importBinding)
+                val existing = c.store.state.value.books.map { it.book.ref }.toSet()
+                val added = books.count { it.ref !in existing }
+                if(books.isNotEmpty()) c.store.update {
+                    c.session.ensureCurrent(importBinding)
+                    if(grouped != null) it.withCloudFavoritesAddedByCloudFolders(grouped.books, grouped.folders)
+                    else it.withCloudFavoritesAddedLocally(books, requireNotNull(folder))
+                }
+                managing = false; selection = emptyMap()
+                c.message(when {
+                    books.isEmpty() -> "云端暂无${kindLabel}收藏"
+                    grouped != null -> "已按云端收藏夹归类 ${books.size} 本，新增 $added 本"
+                    else -> "已加入 $added 本到「$folder」" + if(added < books.size) "，${books.size - added} 本已在本地" else ""
+                })
+            } finally { bulkBusy = false; importProgress = null }
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val filterHeight = maxHeight * .9f
@@ -110,7 +150,7 @@ import cc.novelia.app.ui.i18n.Icon
                 }
             }
             LaunchedEffect(kind, current?.id, sort, filter) {
-                managing = false; selection = emptyMap(); bulkLocal = null; bulkRemoval = null
+                managing = false; selection = emptyMap(); bulkLocal = null; bulkImport = null; bulkRemoval = null
             }
             val editable = current?.takeUnless { it.id == ALL_CLOUD_FAVORITES }
             val requestKey = listOf(binding, cacheGeneration, kind, current?.id, page, sort, if(kind == 0) filter else null)
@@ -153,6 +193,7 @@ import cc.novelia.app.ui.i18n.Icon
                             onRemove = { bulkRemoval = current.id to selection.values.toList() }, onRetry = retry,
                             onReadBook = { ref, chapter -> c.read(ref, chapter) },
                             grid = local.cloudShelfGrid, gridState = gridState,
+                            onImportAll = { bulkImport = it }, progressLabel = importProgress,
                             metadata = { rememberCloudBookMetadata(c, it, account, refreshKey) }, actions = { displayed, canAct ->
                                 val book = displayed
                                 val cancelling = pendingFavoriteAction(local.pending, account, book.ref)?.method == "DELETE"
@@ -168,11 +209,13 @@ import cc.novelia.app.ui.i18n.Icon
             }
         }
     }
-    bulkLocal?.let { books -> CloudFavoriteLocalSheet(local.folders, books.size, { bulkLocal = null }) { folder ->
-        val added = books.count { book -> c.store.state.value.books.none { it.book.ref == book.ref } }
-        c.store.update { it.withCloudFavoritesAddedLocally(books, folder) }
-        bulkLocal = null; managing = false; selection = emptyMap()
-        c.message("已加入 $added 本到「$folder」" + if(added < books.size) "，${books.size - added} 本已在本地" else "")
+    bulkLocal?.let { books -> CloudFavoriteLocalSheet(local.folders, books.size, { bulkLocal = null },
+        onCloudFolders = { importBooks(null, books) }) { folder ->
+        importBooks(folder, books)
+    } }
+    bulkImport?.let { wenku -> CloudFavoriteImportSheet(local.folders, wenku, { bulkImport = null },
+        onCloudFolders = { importBooks(null, wenku = wenku) }) { folder ->
+        importBooks(folder, wenku = wenku)
     } }
     bulkRemoval?.let { (selectedFolder, books) ->
         ConfirmDialog("取消 ${books.size} 本云端收藏？", "仅取消所选作品的云端收藏，本地收藏和阅读记录会保留。",

@@ -11,6 +11,10 @@ import cc.novelia.app.data.model.PendingAction
 import cc.novelia.app.data.model.Position
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.data.model.ReaderCustomColors
+import cc.novelia.app.data.model.ReaderNightPreset
+import cc.novelia.app.data.model.ReaderBrightness
+import cc.novelia.app.data.model.ReaderTypographyDp
+import cc.novelia.app.data.model.withDpTypography
 import cc.novelia.app.data.model.ReadingHistoryEntry
 import cc.novelia.app.data.model.SavedBook
 import cc.novelia.app.data.storage.appJson
@@ -30,6 +34,68 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryBackupTest {
+    @Test fun automaticReadingManagementBacksUpWithoutLosingManualProtectionOrDeviceSwitch() {
+        val root = temp()
+        try {
+            val saved = SavedBook(BookCard(BookRef("syosetu", "status-backup"), "手动状态"), status = "想读",
+                readingStatusControl = cc.novelia.app.data.model.ReadingStatusControl(false, "manual", setOf("automatic"), 10, 10))
+            val state = LibraryState(books = listOf(saved), autoReadingStatus = false)
+            val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(state)).toByteArray(Charsets.UTF_8)))
+            val restored = LibraryBackupArchive.extract(ByteArrayInputStream(bytes), root).library
+            assertEquals(state, restored)
+            assertFalse(mergeLibraryBackup(LibraryState(), restored).autoReadingStatus)
+            assertEquals(saved, mergeLibraryBackup(LibraryState(), restored).books.single())
+            val invalid = state.copy(books = listOf(saved.copy(readingStatusControl = saved.readingStatusControl!!.copy(revision = ""))))
+            val invalidBytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(invalid)).toByteArray(Charsets.UTF_8)))
+            fails { LibraryBackupArchive.extract(ByteArrayInputStream(invalidBytes), root) }
+        } finally { root.deleteRecursively() }
+    }
+    @Test fun dpTypographyBacksUpBothProfilesAndRejectsInvalidDormantValues() {
+        val reader = ReaderSettings().withDpTypography { it }.withEInkMode(true)
+            .copy(typographyDp = ReaderTypographyDp(128f, 256f, 32f))
+        val valid = LibraryState(reader = reader, bookSettings = mapOf("web/test" to reader))
+        val invalid = valid.copy(reader = reader.copy(beforeEInk = reader.beforeEInk!!.copy(typographyDp = ReaderTypographyDp(lineSpacing = -1f))))
+        listOf(valid, invalid).forEachIndexed { index, state ->
+            val root = temp()
+            try {
+                val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(state)).toByteArray(Charsets.UTF_8)))
+                if(index == 0) assertEquals(state, LibraryBackupArchive.extract(ByteArrayInputStream(bytes), root).library)
+                else fails { LibraryBackupArchive.extract(ByteArrayInputStream(bytes), root) }
+            } finally { root.deleteRecursively() }
+        }
+    }
+
+    @Test fun stickerPackRestoresIntoEmptyLibraryAndKeepsExistingLibraryPreference() {
+        val root = temp()
+        try {
+            val incoming = LibraryState(stickerPackId = "incoming-pack")
+            val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(incoming)).toByteArray(Charsets.UTF_8)))
+            val restored = LibraryBackupArchive.extract(ByteArrayInputStream(bytes), root).library
+            assertEquals("incoming-pack", mergeLibraryBackup(LibraryState(), restored).stickerPackId)
+            val current = LibraryState(stickerPackId = "local-pack",
+                books = listOf(SavedBook(BookCard(BookRef("syosetu", "n1"), "已有书籍"))))
+            assertEquals("local-pack", mergeLibraryBackup(current, restored).stickerPackId)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun nightPresetAndBrightnessBackupRoundTripAndRejectInvalidInactivePresets() {
+        val reader = ReaderSettings(theme = "paper", nightReading = true, fontSize = 64f, paragraphSpacing = 128f,
+            nightPreset = ReaderNightPreset(fontSize = 64f, paragraphSpacing = 128f, lineHeight = 2.1f, letterSpacing = .06f),
+            nightBrightness = ReaderBrightness.night().copy(adjustment = -.04f))
+            .withEInkMode(true).copy(nightReading = false)
+        val valid = LibraryState(reader = reader, bookSettings = mapOf("web/test" to reader))
+        val invalid = valid.copy(reader = reader.copy(beforeEInk = reader.beforeEInk!!.copy(
+            nightPreset = ReaderNightPreset(letterSpacing = 1f))))
+        listOf(valid, invalid).forEachIndexed { index, state ->
+            val root = temp()
+            try {
+                val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(state)).toByteArray(Charsets.UTF_8)))
+                if(index == 0) assertEquals(state, LibraryBackupArchive.extract(ByteArrayInputStream(bytes), root).library)
+                else fails { LibraryBackupArchive.extract(ByteArrayInputStream(bytes), root) }
+            } finally { root.deleteRecursively() }
+        }
+    }
+
     private fun temp() = Files.createTempDirectory("novelia-backup-test-").toFile()
     private fun archive(entries: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { output ->
         ZipOutputStream(output).use { zip -> entries.forEach { (name, bytes) -> zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry() } }

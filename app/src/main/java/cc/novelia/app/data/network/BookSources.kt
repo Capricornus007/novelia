@@ -82,7 +82,9 @@ class BookSources internal constructor(
         fun load(context: Context): BookSources {
             val preferences = context.getSharedPreferences("book_sources", Context.MODE_PRIVATE)
             val token = BuildConfig.MIRROR_ACCESS_TOKEN.takeIf { it.isNotBlank() }
-            val source = BookSource.entries.firstOrNull { it.id == preferences.getString("source", null) } ?: BookSource.ORIGINAL
+            // 复刻版：未保存过选择时，若安装包内置了镜像入口口令，默认走镜像站。
+            val source = BookSource.entries.firstOrNull { it.id == preferences.getString("source", null) }
+                ?: if(token != null) BookSource.XKVI else BookSource.ORIGINAL
             return BookSources(source, token) { selected ->
                 check(preferences.edit().putString("source", selected.id).commit()) { "未能保存书源设置，请重试" }
             }

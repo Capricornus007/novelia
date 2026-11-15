@@ -18,7 +18,6 @@ import cc.novelia.app.data.network.BookSourceInterceptor
 import cc.novelia.app.data.network.echRedirects
 import cc.novelia.app.data.network.echCallTimeout
 import cc.novelia.app.data.network.newNetworkCall
-import cc.novelia.app.data.appupdate.AppReleaseClient
 import cc.novelia.app.data.storage.LocalStore
 import cc.novelia.app.data.sync.CloudSyncWorker
 import cc.novelia.app.data.webdav.WebDavConfigStore
@@ -35,7 +34,6 @@ import cc.novelia.app.launcher.LauncherIconManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import okio.Path.Companion.toOkioPath
-import coil3.imageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import java.io.File
@@ -79,6 +77,7 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
     val session by lazy { Session(this, client = httpTransport, sources = bookSources) }
     val forumSession by lazy { Session(this, client = httpTransport, sources = bookSources, target = AuthTarget.FORUM) }
     val keywords by lazy { KeywordStore(this) { store.state.value.keywordLimit } }
+    val stickerPacks by lazy { cc.novelia.app.data.stickers.StickerPackStore(File(filesDir, "sticker-packs")) }
     val webDavConfig by lazy { WebDavConfigStore(this) }
     val webDav by lazy { WebDavSyncManager(this) }
     @Volatile private var webDavForeground = false
@@ -87,11 +86,6 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
     internal val clipboardLinkHistory = ClipboardLinkHistory()
     val metadataCache get() = store.metadataCache
     internal val uiResults = cc.novelia.app.data.cache.UiResultStore()
-    private val appReleaseClient by lazy { AppReleaseClient(ech.publicClient()) }
-    val appUpdates by lazy { cc.novelia.app.data.appupdate.AppUpdateChecker(this, load = appReleaseClient::latest,
-        automaticChecksEnabled = { store.state.value.autoCheckAppUpdates }) }
-    val appReleaseDownloads by lazy { cc.novelia.app.data.appupdate.AppReleaseDownloader(this, appReleaseClient) }
-    private var appUpdateCheck: Job? = null
     val api by lazy { NoveliaApi(session, transport = httpTransport, onResourceMutation = ::novelChanged, onKeywords = { tags -> keywords.enqueueObservation(tags) }) }
     private val mutableForumBlacklistRevision = MutableStateFlow(0L)
     val forumBlacklistRevision = mutableForumBlacklistRevision.asStateFlow()
@@ -113,7 +107,7 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
             StartupStep.LIBRARY to { startupAppearance.update(StartupAppearance(store.state.value.theme, store.state.value.amoledBlack)) },
             StartupStep.CONNECTION to { webDavConfig; bookSources; session; forumSession; Unit },
             StartupStep.KEYWORDS to { keywords.observe(store.state.value.books.flatMap { it.book.tags }); Unit },
-            StartupStep.INTERFACE to { api; forumApi; novelCommentApi; imageLoader.diskCache; Unit }
+            StartupStep.INTERFACE to { api; forumApi; novelCommentApi; imageLoader.diskCache; stickerPacks.load(); Unit }
         ))
     } }
     internal val launcherIcons by lazy { LauncherIconManager(this) }
@@ -146,12 +140,6 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
-                appUpdateCheck?.cancel()
-                appUpdateCheck = applicationScope.launch {
-                    initialization.await()
-                    delay(3_000)
-                    appUpdates.check()
-                }
                 webDavForeground = true
                 webDavPoll?.cancel()
                 webDavPoll = applicationScope.launch {
@@ -164,7 +152,6 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
                 }
             }
             override fun onStop(owner: LifecycleOwner) {
-                appUpdateCheck?.cancel()
                 webDavForeground = false
                 webDavPoll?.cancel()
                 webDavEdit?.cancel()
@@ -273,6 +260,9 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
         catch(cancelled: CancellationException) { throw cancelled }
         catch(_: Exception) { /* 同步界面提供错误，Worker 负责可恢复失败的退避。 */ }
     }
+
+    /** coil3 沒有 `context.imageLoader` 擴展（那是 coil2 的），改用 Singleton 入口。 */
+    internal val imageLoader: ImageLoader get() = SingletonImageLoader.get(this)
 
     override fun newImageLoader(context: android.content.Context): ImageLoader = ImageLoader.Builder(context)
         .components {

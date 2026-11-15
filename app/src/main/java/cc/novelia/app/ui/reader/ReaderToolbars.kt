@@ -33,7 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.reader.*
-import cc.novelia.app.ui.feedback.MidoriSticker
+import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.feedback.StickerAccent
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.i18n.Icon
@@ -79,7 +79,7 @@ internal data class ReaderChapterSearchState(
                 AppIconButton(onClick = onToggleSearch) { Icon(Icons.Outlined.Search, "搜索本章") }
                 AppIconButton(onClick = onAutoRead) { Icon(Icons.Outlined.PlayArrow, "自动阅读") }
                 AppIconButton(onClick = onSpeech) {
-                    if(state.speechStatus == ReadAloudService.SLEEP_TIMER_FINISHED) StickerAccent(MidoriSticker.Sleep, state.speechStatus, Modifier.size(40.dp).localizedSemantics { l -> contentDescription = l("朗读定时已结束，打开朗读设置") })
+                    if(state.speechStatus == ReadAloudService.SLEEP_TIMER_FINISHED) StickerAccent(Sticker.Sleep, state.speechStatus, Modifier.size(40.dp).localizedSemantics { l -> contentDescription = l("朗读定时已结束，打开朗读设置") })
                     else Icon(Icons.Outlined.VolumeUp, "朗读本章")
                 }
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent, titleContentColor = foreground, actionIconContentColor = foreground, navigationIconContentColor = foreground))
@@ -130,6 +130,7 @@ internal data class ReaderBottomToolbarState(
     val chapterTitle: String,
     val wide: Boolean,
     val cached: Boolean,
+    val visiblePageCount: Int = 1,
 )
 
 @Composable internal fun ReaderBottomToolbar(
@@ -141,11 +142,14 @@ internal data class ReaderBottomToolbarState(
     onBookmark: () -> Unit, onPreferences: () -> Unit,
     speechControls: (@Composable () -> Unit)? = null, onSpeechHeightChanged: (Int) -> Unit = {},
     onChapterTitle: () -> Unit = {},
+    onPageButtonsHeightChanged: (Int) -> Unit = {},
 ) {
     Column(modifier.testTag("reader-bottom-toolbar").onSizeChanged { onHeightChanged(it.height) }) {
         val persistentControls = speechControls != null || settings.showPageButtons || settings.visibleReadingStatusItems.isNotEmpty()
         Box(Modifier.fillMaxWidth().onSizeChanged { onSpeechHeightChanged(it.height) }) { speechControls?.invoke() }
-        if(settings.showPageButtons) Row(Modifier.fillMaxWidth().background(toolbarBackground).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        if(settings.showPageButtons) Row(Modifier.fillMaxWidth().testTag("reader-page-buttons")
+            .onSizeChanged { onPageButtonsHeightChanged(it.height) }
+            .background(toolbarBackground).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             AppOutlinedButton(onClick = { onPage(-1) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground, disabledContentColor = foreground.copy(alpha = .38f)), enabled = state.previousPageEnabled) { Text(if(settings.staticPagination) "上一页" else "上一屏") }
             AppOutlinedButton(onClick = { onPage(1) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground, disabledContentColor = foreground.copy(alpha = .38f)), enabled = state.nextPageEnabled) { Text(if(settings.staticPagination) "下一页" else "下一屏") }
         }
