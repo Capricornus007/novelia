@@ -9,6 +9,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import cc.novelia.app.ui.i18n.localizedText
+import cc.novelia.app.ui.theme.appImageColorFilter
 
 @Composable internal fun RecoveringAsyncImage(model: Any?, contentDescription: String?, modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
@@ -21,7 +22,7 @@ import cc.novelia.app.ui.i18n.localizedText
         NetworkRecoveryEffect(failure) { failure = null; retry++ }
     }
     key(retry) {
-        AsyncImage(model, contentDescription?.let(::localizedText), modifier, contentScale = contentScale,
+        AsyncImage(model, contentDescription?.let(::localizedText), modifier, contentScale = contentScale, colorFilter = appImageColorFilter(),
             onLoading = { failure = null; onLoading?.invoke(it) },
             onSuccess = { failure = null; onSuccess?.invoke(it) },
             onError = { failure = it.result.throwable; onError?.invoke(it) })

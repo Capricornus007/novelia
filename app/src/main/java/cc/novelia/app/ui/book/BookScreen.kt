@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package cc.novelia.app.ui.book
 
+import cc.novelia.app.ui.components.base.AppListItem
 import cc.novelia.app.ui.components.base.AppPageTabs
 
 import cc.novelia.app.ui.components.base.AppButton
@@ -24,10 +25,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.SavedStateHandle
 import cc.novelia.app.data.catalog.BookLinks
 import cc.novelia.app.data.catalog.providers
 import cc.novelia.app.data.library.ReadingDestination
@@ -63,6 +66,7 @@ import cc.novelia.app.ui.components.book.rememberChapterCacheActions
 import cc.novelia.app.ui.downloads.DownloadSheet
 import cc.novelia.app.ui.markdown.format
 import cc.novelia.app.ui.navigation.AppController
+import cc.novelia.app.ui.navigation.SHOW_BOOK_CONTENTS
 import cc.novelia.app.ui.reader.ChapterCacheDialog
 import cc.novelia.app.ui.shelf.FavoriteSheet
 import cc.novelia.app.ui.components.book.LocalBookListPresentation
@@ -70,6 +74,8 @@ import cc.novelia.app.ui.shelf.bookFavoriteState
 import cc.novelia.app.ui.shelf.WenkuSiteOrderActions
 import cc.novelia.app.data.library.withCloudReadingMetadata
 import cc.novelia.app.ui.theme.AppMotion
+import cc.novelia.app.ui.theme.LocalThemePreset
+import cc.novelia.app.ui.theme.wallpaperCardColor
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.motionClickable
 import java.io.File
@@ -81,9 +87,14 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 import cc.novelia.app.ui.i18n.Text
 
-@Composable fun BookScreen(c: AppController, ref: BookRef, onBack: () -> Unit = c::back) {
+@Composable fun BookScreen(c: AppController, ref: BookRef, onBack: () -> Unit = c::back, navigationState: SavedStateHandle? = null) {
+    var tab by rememberSaveable(ref.key) { mutableIntStateOf(if(navigationState?.get<Boolean>(SHOW_BOOK_CONTENTS) == true) 1 else 0) }
+    val showContents = navigationState?.getStateFlow(SHOW_BOOK_CONTENTS, false)?.collectAsStateWithLifecycle()?.value == true
+    LaunchedEffect(showContents) {
+        if(showContents) { tab = 1; navigationState?.set(SHOW_BOOK_CONTENTS, false) }
+    }
     if(ref.isLocal) {
-        LocalBookDetailScreen(c, ref, onBack)
+        LocalBookDetailScreen(c, ref, onBack, tab) { tab = it }
         return
     }
     var menu by remember { mutableStateOf(false) }; var favorite by remember { mutableStateOf<Pair<BookCard, Boolean>?>(null) }; var download by remember { mutableStateOf<BookCard?>(null) }; var version by remember { mutableIntStateOf(0) }
@@ -125,7 +136,6 @@ import cc.novelia.app.ui.i18n.Text
             }
             var relatedWeb by rememberSaveable(ref.key) { mutableStateOf(false) }
             val refresh: () -> Unit = { version++ }
-            var tab by rememberSaveable(ref.key) { mutableIntStateOf(0) }
             val tabState = rememberSaveableStateHolder()
             AdaptiveBookDetail(tab, { tab = it }, listOf("简介", "分卷", "讨论"), tabState) { panel ->
                     when(panel) {
@@ -176,7 +186,6 @@ import cc.novelia.app.ui.i18n.Text
                 localFolderName = localSaved?.folder, cloudFolders = cloudFolders)
             val chapterCount = remember(detail.toc) { detail.toc.count { it.chapterId != null } }
             val refresh: () -> Unit = { version++ }
-            var tab by rememberSaveable(ref.key) { mutableIntStateOf(0) }
             val tabState = rememberSaveableStateHolder()
             val localDestination = remember(detail.toc, state.positions[ref.key]?.chapterId) { readingDestination(detail.toc, state.positions[ref.key]?.chapterId) }
             val cloudDestination = remember(detail.toc, detail.lastReadChapterId) { readingDestination(detail.toc, detail.lastReadChapterId) }
@@ -224,7 +233,7 @@ import cc.novelia.app.ui.i18n.Text
     download?.let { book -> DownloadSheet(c, book, emptyList()) { download = null } }
     progressChoice?.let { (localChapter, cloudChapter) -> AppAlertDialog(onDismissRequest = { progressChoice = null }, title = { Text("选择继续阅读的位置") }, text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text("本机与原站记录的章节不同，请选择这次从哪里继续。"); Text("本机：${localChapter.label}"); Text("原站：${cloudChapter.label}") } }, confirmButton = { AppTextButton(onClick = { progressChoice = null; c.read(ref, cloudChapter.chapterId) }) { Text("原站进度") } }, dismissButton = { AppTextButton(onClick = { progressChoice = null; c.read(ref, localChapter.chapterId) }) { Text("本机进度") } }) }
 }
-@Composable private fun LocalBookDetailScreen(c: AppController, ref: BookRef, onBack: () -> Unit) {
+@Composable private fun LocalBookDetailScreen(c: AppController, ref: BookRef, onBack: () -> Unit, tab: Int, onTab: (Int) -> Unit) {
     val state by c.store.state.collectAsStateWithLifecycle()
     Screen("本地书籍", onBack) { padding ->
         AsyncContent(ref, load = { withContext(Dispatchers.IO) { c.store.documentIndex(ref.id) } }, modifier = Modifier.padding(padding), revealContent = true) { document, _ ->
@@ -232,8 +241,7 @@ import cc.novelia.app.ui.i18n.Text
             val toc = remember(document) { document.chapters.map { TocItem(titleJp = it.title, chapterId = it.id) } }
             val savedPosition = state.positions[ref.key]
             val destination = remember(toc, savedPosition?.chapterId) { resumeDestination(toc, savedPosition?.chapterId, null) }
-            var tab by rememberSaveable(ref.key) { mutableIntStateOf(0) }
-            AdaptiveBookDetail(tab, { tab = it }, listOf("信息", "目录 ${toc.size}"), rememberSaveableStateHolder()) { panel ->
+            AdaptiveBookDetail(tab, onTab, listOf("信息", "目录 ${toc.size}"), rememberSaveableStateHolder()) { panel ->
                 if(panel == 0) AppLazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                     item {
                         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -294,17 +302,20 @@ import cc.novelia.app.ui.i18n.Text
     panel: @Composable (Int) -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = (selected - firstPanel).coerceIn(titles.indices)) { titles.size }
-    val scope = rememberCoroutineScope()
     val reducedMotion = appReducedMotion()
     val select by rememberUpdatedState(onSelect)
+    LaunchedEffect(selected, firstPanel) {
+        val target = (selected - firstPanel).coerceIn(titles.indices)
+        if(pager.currentPage != target || pager.currentPageOffsetFraction != 0f) {
+            if(reducedMotion) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+        }
+    }
     LaunchedEffect(pager, firstPanel) {
         snapshotFlow { pager.settledPage }.distinctUntilChanged().drop(1).collect { select(it + firstPanel) }
     }
     Column(Modifier.fillMaxSize()) {
         AppPageTabs(pager.currentPage) { titles.forEachIndexed { index, title ->
-            Tab(pager.currentPage == index, onClick = { select(index + firstPanel); scope.launch {
-                if(reducedMotion) pager.scrollToPage(index) else pager.animateScrollToPage(index)
-            } }, text = { Text(title) })
+            Tab(pager.currentPage == index, onClick = { select(index + firstPanel) }, text = { Text(title) })
         } }
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("book-detail-pager"),
             key = { it + firstPanel }) { index ->
@@ -361,7 +372,20 @@ import cc.novelia.app.ui.i18n.Text
                 val item = entry.value
                 val itemMotion = if(reducedMotion) Modifier else Modifier.animateItem(fadeInSpec = tween(AppMotion.Release), placementSpec = tween(AppMotion.Standard), fadeOutSpec = tween(AppMotion.Exit))
                 if(item.chapterId == null) Box(itemMotion) { SectionTitle(item.title) }
-                else ListItem(headlineContent = { Text(item.title, color = if(item.chapterId == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }, supportingContent = if(!ref.isLocal && item.chapterId in cachedIds) ({ Text("可离线阅读") }) else null, leadingContent = { Icon(if(item.chapterId == current) Icons.Outlined.Bookmark else Icons.Outlined.Article, null) }, trailingContent = { Icon(Icons.Outlined.ChevronRight, null) }, modifier = itemMotion.fillMaxWidth().motionClickable { onRead(item.chapterId) })
+                else {
+                    val isCurrent = item.chapterId == current
+                    val scheme = MaterialTheme.colorScheme
+                    val highlight = isCurrent && LocalThemePreset.current != null
+                    AppListItem(
+                        headlineContent = { Text(item.title, color = if (isCurrent && !highlight) scheme.primary else Color.Unspecified) },
+                        supportingContent = if (!ref.isLocal && item.chapterId in cachedIds) ({ Text("可离线阅读") }) else null,
+                        leadingContent = { Icon(if (isCurrent) Icons.Outlined.Bookmark else Icons.Outlined.Article, null) },
+                        trailingContent = { Icon(Icons.Outlined.ChevronRight, null) },
+                        containerColor = wallpaperCardColor(if (highlight) scheme.primaryContainer else ListItemDefaults.containerColor),
+                        contentColor = if (highlight) scheme.onPrimaryContainer else Color.Unspecified,
+                        modifier = itemMotion.fillMaxWidth().motionClickable { onRead(item.chapterId) },
+                    )
+                }
             }
             if(list.isEmpty()) item { EmptyState("没有匹配的章节", "可以修改搜索词，或刷新书籍目录。") }
         }

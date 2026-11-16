@@ -816,7 +816,9 @@ import cc.novelia.app.ui.i18n.localizedText
             animate = !reducedMotion && !search)
         Row(Modifier.fillMaxSize().background(background).testTag(if(wide) "reader-wide-layout" else "reader-compact-layout")) {
         if(inlineToc) {
-            Surface(Modifier.width(292.dp).fillMaxHeight().windowInsetsPadding(safeInsets), color = MaterialTheme.colorScheme.surface) {
+            Surface(Modifier.width(292.dp).fillMaxHeight().windowInsetsPadding(safeInsets),
+                color = if (background == Color.Transparent) Color.Transparent else MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface) {
                 Column {
                 AppTextButton(onClick = { setWideToc(false) }, modifier = Modifier.align(Alignment.End).testTag("reader-hide-wide-toc")) { Text("收起目录") }
                 ReaderTocPane(c, ref, tocState, { scope.launch { tocState.ensureLoaded(chapterId, knownChapterCount, refresh = true) } }, chapterId, tocScroll, tocQuery, { tocQuery = it }, tocReversed, { tocReversed = it }, tocLocateRequest, { tocLocateRequest = 0; tocLocated = true }, { if(it != chapterId) rememberReadingPlace(); openChapter(it) })
@@ -840,12 +842,18 @@ import cc.novelia.app.ui.i18n.localizedText
             val chapterEnd: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth().graphicsLayer { alpha = if(tapOverlayVisible) 0f else 1f }, horizontalAlignment = Alignment.CenterHorizontally) {
                     HorizontalDivider(Modifier.padding(vertical = 24.dp)); Text("本章完", color = foreground.copy(alpha = .65f)); Spacer(Modifier.height(20.dp))
-                    if(chapter.nextId != null) ReaderChapterPullHint(chapterPull.progress, chapterPull.active, chapterPull.ready,
+                    if(chapter.nextId != null && settings.pullToNextChapter) ReaderChapterPullHint(chapterPull.progress, chapterPull.active, chapterPull.ready,
                         inlineChapterLoad && chapterLoad.loading, foreground, Modifier.padding(bottom = 8.dp))
                     if(settings.showScrollPageButtons) {
                         if(chapter.nextId != null) AppButton(onClick = { openChapter(chapter.nextId, inline = true) }, modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving && !chapterLoad.loading) { Text("阅读下一章") }
                         else if(nextVolume != null) { Text("下一分卷：${nextVolume.book.title}", color = foreground, modifier = Modifier.padding(bottom = 12.dp)); AppButton(onClick = { nextVolumePrompt = true }, modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving) { Text("阅读下一分卷") } }
-                        else AppOutlinedButton(onClick = openToc, modifier = Modifier.heightIn(min = 48.dp)) { Text("返回目录") }
+                        else AppOutlinedButton(onClick = {
+                            if(!leaving) {
+                                seekGeneration++; seekJob?.cancel(); seekTarget = null; chapterLoad.cancel()
+                                savePosition(); leaving = true
+                                c.returnToBookContents(ref)
+                            }
+                        }, modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving) { Text("返回目录") }
                     }
                     // 章末留白让同一提示句位于控件上方，不改变正文视口或分页。
                     Spacer(Modifier.height(with(density) { (bottomOverlayHeight - readingInsets.getBottom(density)).coerceAtLeast(0).toDp() }
@@ -885,7 +893,7 @@ import cc.novelia.app.ui.i18n.localizedText
                 .clipToBounds()
                 .readerTapFeedback(tapNavigation, foreground, settings.eInkMode || eInkInteraction)
                 .readerTapNavigation(tapNavigation)
-                .readerChapterOverscroll(scroll, chapterPull, chapter.nextId != null && !leaving && !chapterLoad.loading && seekTarget == null && !positionState.restoringAnchor && volumeKeysActive) {
+                .readerChapterOverscroll(scroll, chapterPull, settings.pullToNextChapter && chapter.nextId != null && !leaving && !chapterLoad.loading && seekTarget == null && !positionState.restoringAnchor && volumeKeysActive) {
                     chapter.nextId?.let { openChapter(it, inline = true) }
                 }
                 .graphicsLayer { translationY = -chapterPullOffset }
