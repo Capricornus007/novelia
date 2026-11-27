@@ -62,6 +62,10 @@ internal object WebDavValidation {
                     require(field in portableGlobalFields) { "设置包含不允许同步的字段" }
                     when (field) {
                         "theme" -> enumText(value, APP_THEME_MODES.keys)
+                        // CE：fork 专有的界面语言随主题同步，值是 system/zh-CN/zh-TW 字串，
+                        // 不是布尔。漏掉这个分支会掉进 else -> boolean()，
+                        // 让含 interfaceLanguage 的旧书库在读取时判损坏（"同步布尔值无效"）。
+                        "interfaceLanguage" -> enumText(value, setOf("system", "zh-CN", "zh-TW"))
                         "keywordLimit" -> if (value != JsonNull) positiveInt(value)
                         else -> boolean(value)
                     }
