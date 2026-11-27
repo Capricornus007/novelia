@@ -8,9 +8,12 @@ import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.graphics.drawable.toBitmap
 import cc.novelia.app.R
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
+import coil3.BitmapImage
+import coil3.DrawableImage
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
 import kotlin.math.min
 
 private const val WIDTH = 1080
@@ -166,8 +169,12 @@ internal class CardArtwork(private val card: ShareCard, private val sticker: Bit
 internal suspend fun loadArtwork(context: Context, card: ShareCard): CardArtwork {
     val sticker = BitmapFactory.decodeResource(context.resources, R.drawable.midori_reading, BitmapFactory.Options().apply { inScaled = false })
     val image = card.cover?.let { source ->
-        val result = context.imageLoader.execute(ImageRequest.Builder(context).data(source).size(420, 590).allowHardware(false).build())
-        (result as? SuccessResult)?.drawable?.toBitmap()
+        val result = SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(source).size(420, 590).allowHardware(false).build())
+        when (val image = (result as? SuccessResult)?.image) {
+            is BitmapImage -> image.bitmap
+            is DrawableImage -> image.drawable.toBitmap()
+            else -> null
+        }
     }
     val excerpt = if (card.kind == CardKind.Post) renderPostExcerpt(context, card.body, green) else null
     return CardArtwork(card, sticker, image, excerpt)
