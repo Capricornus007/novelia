@@ -5,12 +5,12 @@ import cc.novelia.app.ui.components.base.AppCheckbox
 import cc.novelia.app.ui.components.base.AppLinearProgressIndicator
 import cc.novelia.app.ui.components.base.AppButton
 import cc.novelia.app.ui.components.base.AppTextButton
-import cc.novelia.app.ui.components.base.AppOutlinedButton
 import cc.novelia.app.ui.components.base.AppFilledTonalButton
 import cc.novelia.app.ui.components.base.AppIconButton
 import cc.novelia.app.ui.account.ProfileDetailCard
 import android.content.Intent
-import android.content.ClipData
+import android.text.format.Formatter
+import cc.novelia.app.sharing.shareBookFile
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,7 +54,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import cc.novelia.app.files.downloads.DownloadFiles
 import cc.novelia.app.files.downloads.deleteBookFiles
-import cc.novelia.app.files.exporting.DownloadArchiveFiles
+import cc.novelia.app.files.exporting.BookExportFiles
 import cc.novelia.app.files.exporting.downloadArchiveBooks
 import cc.novelia.app.data.storage.hashName
 import cc.novelia.app.files.exporting.bookFileMimeType
@@ -75,7 +75,7 @@ import cc.novelia.app.ui.i18n.Icon
     var permanentDeletion by remember { mutableStateOf<DownloadEntry?>(null) }
     var preparingArchive by remember { mutableStateOf(false) }
     var pendingArchiveId by rememberSaveable { mutableStateOf<String?>(null) }
-    val archives = remember(c.store) { DownloadArchiveFiles(c.store.exportsDir) }
+    val archives = remember(c.store) { BookExportFiles(c.store.exportsDir) }
     val operating = deleting || preparingArchive || pendingArchiveId != null || exportId != null
     val available = remember(state.downloads, importing) { state.downloads.filter { it.id !in importing }.map { it.id } }
     val completed = remember(state.downloads, available) { state.downloads.filter { it.status == "已完成" && it.id in available }.map { it.id } }
@@ -131,10 +131,7 @@ import cc.novelia.app.ui.i18n.Icon
         }
     }
     fun shareFile(file: File, mime: String) {
-        val uri = FileProvider.getUriForFile(c.app, "${c.app.packageName}.files", file)
-        val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newUri(c.app.contentResolver, "下载文件", uri) }
-        c.app.startActivity(Intent.createChooser(send, "分享下载文件").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        shareBookFile(c.app, file, mime, file.name, "分享下载文件")
     }
     fun transferDownloads(sharing: Boolean) {
         if(operating || batch.running || importable.isEmpty()) return
@@ -217,32 +214,13 @@ import cc.novelia.app.ui.i18n.Icon
             AppTextButton(onClick = { selection = completed }, enabled = !operating && completed.isNotEmpty()) {
                 Text("全选已完成")
             }
-            AppFilledTonalButton(onClick = {
+        }
+        if(selecting) DownloadBatchActions(importable.size, selected.size, !operating && !batch.running && importing.isEmpty(), deleting,
+            onImport = {
                 importer.start(state.downloads.filter { it.id in importable })
                 selecting = false
                 selection = emptyList()
-            }, enabled = !operating && !batch.running && importing.isEmpty() && importable.isNotEmpty(), modifier = Modifier.testTag("download-batch-import")) {
-                Icon(Icons.Outlined.LibraryAdd, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("导入书架（${importable.size}）")
-            }
-            AppOutlinedButton(onClick = { transferDownloads(false) }, enabled = !operating && !batch.running && importing.isEmpty() && importable.isNotEmpty(),
-                modifier = Modifier.testTag("download-batch-export")) {
-                Icon(if(importable.size > 1) Icons.Outlined.FolderZip else Icons.Outlined.SaveAlt, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                Text("${if(importable.size > 1) "导出 ZIP" else "导出文件"}（${importable.size}）")
-            }
-            AppOutlinedButton(onClick = { transferDownloads(true) }, enabled = !operating && !batch.running && importing.isEmpty() && importable.isNotEmpty(),
-                modifier = Modifier.testTag("download-batch-share")) {
-                Icon(Icons.Outlined.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                Text("${if(importable.size > 1) "分享 ZIP" else "分享文件"}（${importable.size}）")
-            }
-            AppOutlinedButton(onClick = { removeBatch = selected }, enabled = !operating && !batch.running && importing.isEmpty() && selected.isNotEmpty(),
-                modifier = Modifier.testTag("download-batch-delete")) {
-                Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if(deleting) "正在删除…" else "删除（${selected.size}）")
-            }
-        }
+            }, onExport = { transferDownloads(false) }, onShare = { transferDownloads(true) }, onDelete = { removeBatch = selected })
         if(selecting) Text(when { preparingArchive -> "正在处理文件…"; pendingArchiveId != null || exportId != null -> "等待选择导出位置…";
             else -> "导入、导出和分享仅处理已完成文件；删除可处理所有选中任务。" }, Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -264,13 +242,19 @@ import cc.novelia.app.ui.i18n.Icon
             }
             MotionContent(entry.status, animateInitial = false) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val statusIcon = when(entry.status) { "已完成" -> Icons.Outlined.CheckCircle; "已暂停" -> Icons.Outlined.PauseCircle; "失败" -> Icons.Outlined.ErrorOutline; "等待下载" -> Icons.Outlined.Schedule; "需要登录" -> Icons.Outlined.AccountCircle; else -> Icons.Outlined.Downloading }
+                    val statusIcon = when(entry.status) { "已完成" -> Icons.Outlined.CheckCircle; "已暂停" -> Icons.Outlined.PauseCircle; "失败" -> Icons.Outlined.ErrorOutline; DownloadEntry.QUEUED -> Icons.Outlined.Schedule; DownloadEntry.WAITING_FOR_SOURCE -> Icons.Outlined.HourglassEmpty; "需要登录" -> Icons.Outlined.AccountCircle; else -> Icons.Outlined.Downloading }
                     val statusColor = if(entry.status == "失败") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     Icon(statusIcon, null, Modifier.size(18.dp), tint = statusColor)
-                    Text("${entry.status}${if(entry.status == "下载中") " · ${entry.progress}%" else ""}", style = MaterialTheme.typography.labelLarge, color = statusColor)
+                    val label = when(entry.status) {
+                        DownloadEntry.QUEUED -> "排队中"
+                        DownloadEntry.RECEIVING -> if(entry.progress >= 0) "下载中 · ${entry.progress}%" else
+                            "下载中 · 已接收 ${Formatter.formatShortFileSize(c.app, entry.receivedBytes)}"
+                        else -> entry.status
+                    }
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = statusColor)
                 }
             }
-            if(entry.status == "下载中") {
+            if(entry.status == DownloadEntry.RECEIVING && entry.progress >= 0) {
                 val progress = animateFloatAsState((entry.progress / 100f).coerceIn(0f, 1f), tween(if(reducedMotion) 0 else AppMotion.Standard, easing = LinearEasing), label = "download progress")
                 AppLinearProgressIndicator(progress = { if(reducedMotion) (entry.progress / 100f).coerceIn(0f, 1f) else progress.value }, modifier = Modifier.fillMaxWidth())
             }
@@ -278,7 +262,7 @@ import cc.novelia.app.ui.i18n.Icon
             if(entry.status == "已暂停") Text("重新开始会从头下载此文件。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if(!selecting) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when(entry.status) {
-                    "下载中", "等待下载" -> AppTextButton(onClick = { c.action { DownloadWorker.pause(c.app, entry.id) } }) { Text("暂停") }
+                    DownloadEntry.RECEIVING, DownloadEntry.QUEUED, DownloadEntry.WAITING_FOR_SOURCE -> AppTextButton(onClick = { c.action { DownloadWorker.pause(c.app, entry.id) } }) { Text("暂停") }
                     "已完成" -> {
                         AppButton(enabled = !operating && !batch.running && entry.id !in importing, modifier = Modifier.testTag("download-read-${entry.id}"), onClick = {
                             importing = importing + entry.id

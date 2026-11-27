@@ -2,6 +2,7 @@
 
 package cc.novelia.app.ui.markdown
 
+import cc.novelia.app.ui.components.base.AppTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -57,7 +58,7 @@ import cc.novelia.app.ui.i18n.Text
             keyboard?.show()
         })
         MarkdownLinkPaste(current, focused, limit, unicodeLength = unicodeLimit != null) {
-        OutlinedTextField(current, {
+        AppTextField(current, {
             if (unicodeLimit != null || it.text.length <= 20000) { source = it; onTextChange(it.text) }
         }, modifier = Modifier.fillMaxWidth().heightIn(max = inputHeight).testTag("article-body")
             .focusRequester(focus)

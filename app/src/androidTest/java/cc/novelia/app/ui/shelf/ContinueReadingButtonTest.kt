@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
 import cc.novelia.app.NoveliaApplication
@@ -34,6 +36,8 @@ import cc.novelia.app.data.model.Position
 import cc.novelia.app.data.model.SavedBook
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.navigation.RootDestinationLayout
+import cc.novelia.app.ui.navigation.RootNavigationLayout
+import cc.novelia.app.ui.navigation.LocalRootSelectionMode
 import cc.novelia.app.ui.theme.AppInteractionMode
 import cc.novelia.app.ui.theme.NoveliaTheme
 import kotlinx.coroutines.runBlocking
@@ -62,7 +66,8 @@ class ContinueReadingButtonTest {
         runBlocking { app.initialization.await() }
         assertNull("Use an anonymous dedicated test emulator", app.session.profile.value)
         before = app.store.state.value
-        app.store.update { it.copy(books = books, shelfGrid = false, shelfTapToRead = false, positions = mapOf(
+        app.store.update { it.copy(books = books, shelfGrid = false, shelfTapToRead = false,
+            rememberLastShelfFolder = false, shelfControlsExpanded = true, shelfSort = 0, positions = mapOf(
             recent.ref.key to position,
             books[2].book.ref.key to position.copy(updatedAt = 100L),
             "syosetu/not-in-shelf" to position.copy(updatedAt = 300L),
@@ -71,21 +76,27 @@ class ContinueReadingButtonTest {
 
     @After fun restore() { app.store.update { before } }
 
-    private fun showShelf(eInk: Boolean = false, fontScale: Float = 1f) {
+    private fun showShelf(eInk: Boolean = false, fontScale: Float = 1f, reducedMotion: Boolean = true) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                AppInteractionMode(eInk = eInk, reducedMotion = true) {
+                AppInteractionMode(eInk = eInk, reducedMotion = reducedMotion) {
                     NoveliaTheme("light") {
                         val nav = rememberNavController()
                         val scope = rememberCoroutineScope()
                         val controller = remember(nav, scope) { AppController(app, nav, scope, SnackbarHostState()) }
+                        val entry by nav.currentBackStackEntryAsState()
+                        var selecting by remember { mutableStateOf(false) }
+                        val updateSelection: (Boolean) -> Unit = remember { { selecting = it } }
                         Box(Modifier.fillMaxSize().testTag("resume-test-root")) {
+                            RootNavigationLayout(entry?.destination?.route, { nav.navigate(it) }, hideBottomNavigation = selecting) { height, _ ->
+                            SideEffect { navigationHeight = height }
                             NavHost(nav, startDestination = "shelf", enterTransition = { EnterTransition.None },
                                 exitTransition = { ExitTransition.None }) {
                                 composable("shelf") {
-                                    RootDestinationLayout("shelf", { nav.navigate(it) },
-                                        onNavigationBarHeightChanged = { navigationHeight = it }) {
-                                        ShelfScreen(controller, onOpenBook = { opened += it })
+                                    RootDestinationLayout(hideBottomNavigation = selecting) {
+                                        CompositionLocalProvider(LocalRootSelectionMode provides updateSelection) {
+                                            ShelfScreen(controller, onOpenBook = { opened += it })
+                                        }
                                     }
                                 }
                                 composable("reader/{provider}/{id}/{chapter}") { entry ->
@@ -93,6 +104,7 @@ class ContinueReadingButtonTest {
                                         Modifier.testTag("resumed-destination"))
                                 }
                                 composable("discover") { Text("发现测试页") }
+                            }
                             }
                         }
                     }
@@ -185,6 +197,62 @@ class ContinueReadingButtonTest {
         compose.onNodeWithTag("shelf-continue-reading").assertIsDisplayed()
         compose.onNodeWithContentDescription("发现", useUnmergedTree = true).performClick()
         compose.onNodeWithTag("shelf-continue-reading").assertDoesNotExist()
+    }
+
+    @Test fun continueButtonStaysDockedAfterCustomSort() {
+        app.store.update { it.copy(shelfSort = 0, shelfBookOrder = emptyList(), shelfControlsExpanded = true,
+            rememberLastShelfFolder = false) }
+        showShelf(reducedMotion = false)
+        val list = compose.onNodeWithTag("shelf-books")
+        val button = compose.onNodeWithTag("shelf-continue-reading")
+        fun assertDockedToList() {
+            val expectedBottom = list.fetchSemanticsNode().boundsInRoot.bottom - with(compose.density) { 16.dp.toPx() }
+            // 进场缩放期间比较变换后的可见边界，布局尺寸仍是按钮完全展开时的尺寸。
+            assertEquals(expectedBottom, button.fetchSemanticsNode().boundsInRoot.bottom, compose.density.density)
+        }
+        assertDockedToList()
+        compose.onNodeWithTag("local-sort-picker").performClick()
+        compose.onNodeWithText("自定义排序").performClick()
+        val source = compose.onNodeWithTag("shelf-book-${recent.ref.key}")
+        val start = source.fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+        compose.mainClock.autoAdvance = false
+        try {
+            list.performTouchInput { down(start); moveTo(start + Offset(0f, 1f), delayMillis = 700) }
+            compose.mainClock.advanceTimeBy(224)
+            button.assertDoesNotExist()
+            val target = compose.onNodeWithTag("shelf-book-${books[0].book.ref.key}")
+                .fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+            list.performTouchInput { moveTo(target, delayMillis = 120); up() }
+            compose.mainClock.advanceTimeBy(400)
+            compose.runOnIdle { assertEquals(books[0].book.ref.key, app.store.state.value.shelfBookOrder.first()) }
+            compose.onNodeWithTag("local-selection-done").performClick()
+            repeat(6) {
+                compose.mainClock.advanceTimeBy(32)
+                if(button.isDisplayed()) assertDockedToList()
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+        button.assertIsDisplayed()
+        assertDockedToList()
+    }
+
+    @Test fun clearingReadingPositionKeepsButtonDuringExitAndRestoringItAnimatesEntry() {
+        showShelf(reducedMotion = false)
+        val button = compose.onNodeWithTag("shelf-continue-reading")
+        button.assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { app.store.update { it.copy(positions = emptyMap()) } }
+            compose.mainClock.advanceTimeBy(64)
+            button.assertExists().assertIsNotEnabled()
+            compose.mainClock.advanceTimeBy(240)
+            button.assertDoesNotExist()
+            compose.runOnIdle { app.store.update { it.copy(positions = mapOf(recent.ref.key to position)) } }
+            compose.mainClock.advanceTimeBy(64)
+            button.assertIsEnabled()
+            val entering = button.fetchSemanticsNode().boundsInRoot.width
+            compose.mainClock.advanceTimeBy(320)
+            assertTrue(button.fetchSemanticsNode().boundsInRoot.width > entering)
+        } finally { compose.mainClock.autoAdvance = true }
     }
 
     @Test fun largeTextRemainsThreeLinesAndEInkPageButtonsStayAccessible() {

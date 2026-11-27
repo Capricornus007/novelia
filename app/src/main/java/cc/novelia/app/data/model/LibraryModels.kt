@@ -22,7 +22,7 @@ import kotlinx.serialization.Serializable
     val anchorTextHash: String? = null)
 
 /**
- * 本地书架条目，不代表当前账号的云端收藏关系。parentWenkuKey 将本地文件挂到文库父书目，
+ * 本地书架条目，不代表当前账号的云端收藏关系。parentWenkuKey 保留旧字段名，指向文库或本地总集，
  * volumeOrder 保存父书目的显式分卷顺序，缺失或失效引用由分卷整理逻辑处理。
  */
 @Serializable data class SavedBook(val book: BookCard, val folder: String = "默认收藏", val pinned: Boolean = false, val status: String = "在读", val addedAt: Long = System.currentTimeMillis(), val hasUpdates: Boolean = false,
@@ -30,7 +30,8 @@ import kotlinx.serialization.Serializable
     val folderId: String? = null,
     val sourceVolumeId: String? = null, val siteVolumeOrderDescending: Boolean = false,
     // 缺失代表旧版本来源不明，按手动保护；新书由 newSavedBook 显式开启自动管理。
-    val readingStatusControl: ReadingStatusControl? = null)
+    val readingStatusControl: ReadingStatusControl? = null,
+    val seriesDescription: String = "")
 
 /** revision 标识一次用户管理意图；自动阅读只能在同一意图下推进。 */
 @Serializable data class ReadingStatusControl(
@@ -70,6 +71,8 @@ fun legacyFolderId(name: String): String = if(name == DEFAULT_FOLDER) DEFAULT_FO
 @Serializable data class LibraryState(
     val books: List<SavedBook> = emptyList(), val folders: List<String> = listOf("默认收藏"),
     val folderIds: Map<String, String> = mapOf(DEFAULT_FOLDER to DEFAULT_FOLDER_ID),
+    val localFavoriteFolderOrder: FavoriteFolderOrder = FavoriteFolderOrder(),
+    val cloudFavoriteFolderOrders: Map<String, CloudFavoriteFolderOrders> = emptyMap(),
     val positions: Map<String, Position> = emptyMap(), val notes: List<Note> = emptyList(),
     val readingHistory: Map<String, ReadingHistoryEntry> = emptyMap(), val historyMigrated: Boolean = false,
     val downloads: List<DownloadEntry> = emptyList(), val blockedBooks: Set<String> = emptySet(), val blockedTags: Set<String> = emptySet(),
@@ -93,6 +96,10 @@ fun legacyFolderId(name: String): String = if(name == DEFAULT_FOLDER) DEFAULT_FO
     val rememberSavedSearchPage: Boolean = false,
     // 三个书架分区分别记住布局，兼容旧书库时保留列表；不参与 WebDAV 同步。
     val shelfGrid: Boolean = false, val localFilesGrid: Boolean = false, val cloudShelfGrid: Boolean = false,
+    val shelfGridDensity: ShelfGridDensity = ShelfGridDensity.Auto,
+    val shelfGridStyle: ShelfGridStyle = ShelfGridStyle.Classic,
+    val shelfSort: Int = 0, val shelfBookOrder: List<String> = emptyList(),
+    val cloudShelfSorts: Map<String, String> = emptyMap(),
     // 列表点击续读是本机操作偏好，默认关闭；普通设置备份保留，WebDAV 不同步。
     val shelfTapToRead: Boolean = false,
     // 书架打开位置仅保存在本机，云端收藏夹按账号隔离；不参与 WebDAV 同步。
@@ -101,6 +108,7 @@ fun legacyFolderId(name: String): String = if(name == DEFAULT_FOLDER) DEFAULT_FO
     val autoReadingStatus: Boolean = true, val autoReadingStatusRevision: String = "",
     val edgeToolbar: EdgeToolbarSettings = EdgeToolbarSettings(),
     val autoSaveCloudFavoritesLocally: Boolean = true,
+    val autoSaveLocalFavoritesToCloud: Boolean = false,
     // 文件清理仅为本机偏好，默认关闭，普通设置备份会保留这两个选项。
     val deleteDownloadAfterImport: Boolean = false, val deleteLocalCopyOnShelfRemoval: Boolean = false,
     val pending: List<PendingAction> = emptyList(), val updateNotifications: Boolean = false,
@@ -119,11 +127,18 @@ fun legacyFolderId(name: String): String = if(name == DEFAULT_FOLDER) DEFAULT_FO
     val forumRulesReminderDismissed: Boolean = false,
     // 论坛浏览偏好保存在本机和普通设置备份中，不参与 WebDAV 同步。
     val forumDefaultCategory: String? = null, val forumSkipPinned: Boolean = false,
+    val forumDefaultSort: String = "active", val forumDefaultTagIds: Map<String, Long> = emptyMap(),
     // 系统 TTS 引擎取决于本机安装情况；普通设置备份保留，WebDAV 不同步。
     val ttsEnginePackage: String? = null,
     val readingStatistics: ReadingStatistics = ReadingStatistics(),
     val themePresets: ThemePresets = ThemePresets(),
     val readerThemePresets: Map<String, ReaderThemePalette> = emptyMap(),
+    // 单本 EPUB 的目录范围与默认阅读偏好独立保存。
+    val epubTocIncludeUnlisted: Map<String, Boolean> = emptyMap(),
+    // 三个书架分区共用本机的工具栏展开状态。
+    val shelfControlsExpanded: Boolean = true,
+    val squareCornerTargets: Set<SquareCornerTarget> = SquareCornerTarget.defaults,
+    val downloadConcurrency: Int = DEFAULT_DOWNLOAD_CONCURRENCY,
 )
 
 /** 收藏夹名称仅用于显示；改名时 ID 及所有本地分卷仍保持原关系。 */
@@ -166,5 +181,6 @@ fun LibraryState.deleteShelfFolder(name: String): LibraryState {
     require(name in folders && name != DEFAULT_FOLDER) { "不能删除默认收藏夹" }
     val state = withStableFolderIds()
     return state.copy(folders = state.folders - name, folderIds = state.folderIds - name,
+        localFavoriteFolderOrder = state.localFavoriteFolderOrder.copy(manualIds = state.localFavoriteFolderOrder.manualIds - state.folderIds.getValue(name)),
         books = state.books.map { if(it.folder == name) it.copy(folder = DEFAULT_FOLDER, folderId = DEFAULT_FOLDER_ID) else it })
 }

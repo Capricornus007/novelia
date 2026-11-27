@@ -28,12 +28,15 @@ import cc.novelia.app.data.markdown.MarkdownLinks
 import cc.novelia.app.data.model.BookCard
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.CloudFolders
+import cc.novelia.app.data.model.Folder
 import cc.novelia.app.data.model.Page
 import cc.novelia.app.data.model.Chapter
+import cc.novelia.app.data.model.navigationToc
+import cc.novelia.app.data.model.navigationWithUnlisted
+import cc.novelia.app.data.model.readingOrderToc
 import cc.novelia.app.data.model.toReaderChapter
 import cc.novelia.app.data.model.PendingAction
 import cc.novelia.app.data.model.WebDetail
-import cc.novelia.app.data.model.TocItem
 import cc.novelia.app.data.model.WenkuDetail
 import cc.novelia.app.data.updates.withBookUpdate
 import cc.novelia.app.data.library.withCloudReadingMetadata
@@ -41,6 +44,7 @@ import cc.novelia.app.data.library.withCloudFavoriteLocalCopy
 import cc.novelia.app.data.library.CloudBookMetadataLoader
 import cc.novelia.app.data.library.HistoryCatalogLoader
 import cc.novelia.app.data.network.ApiException
+import cc.novelia.app.data.network.cloudFavoritePath
 import cc.novelia.app.data.storage.appJson
 import cc.novelia.app.data.storage.hashName
 import cc.novelia.app.data.sync.CloudSyncStatus
@@ -51,7 +55,9 @@ import cc.novelia.app.data.sync.updateCloudPending
 import cc.novelia.app.ui.components.base.friendlyMessage
 import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.feedback.StickerSnackbarVisuals
+import cc.novelia.app.ui.reader.READER_EPUB_FRAGMENT
 import cc.novelia.app.ui.reader.ReaderTocState
+import cc.novelia.app.ui.reader.ReaderTocSnapshot
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -173,8 +179,12 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         return ReaderTocState { forceNetwork ->
             withContext(Dispatchers.IO) {
                 session.ensureCurrent(key.binding)
-                val toc = if(ref.isLocal) store.documentIndex(ref.id).chapters.map { TocItem(it.title, it.title, it.id) }
-                    else detail<WebDetail>("novel/${ref.key}", forceNetwork).toc
+                val toc = if(ref.isLocal) {
+                    val document = store.documentIndex(ref.id)
+                    val readingOrder = document.readingOrderToc()
+                    val navigation = document.navigationToc(readingOrder)
+                    ReaderTocSnapshot(readingOrder, navigation, document.navigationWithUnlisted(readingOrder, navigation))
+                } else ReaderTocSnapshot(detail<WebDetail>("novel/${ref.key}", forceNetwork).toc)
                 session.ensureCurrent(key.binding)
                 check(key.generation == store.cacheGeneration.value) { "缓存已更新，请重新加载目录" }
                 toc
@@ -207,13 +217,27 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         } else showBookDetails(ref)
     }
     fun showBookDetails(ref: BookRef) = go("book/${ref.provider}/${Uri.encode(ref.id)}")
-    fun returnToBookContents(ref: BookRef) = nav.returnToBookContents(ref)
-    fun read(ref: BookRef, chapter: String) {
+    internal fun editLocalSeries(ref: BookRef? = null, folderId: String? = null, startAtVolumes: Boolean = false) {
+        val folder = folderId?.let { "&folder=${Uri.encode(it)}" }.orEmpty()
+        go("local-series/edit/${Uri.encode(ref?.id ?: NEW_LOCAL_SERIES)}?volumes=$startAtVolumes$folder", replaceTop = true)
+    }
+    internal fun selectCreatedSeries(ref: BookRef) {
+        nav.previousBackStackEntry?.savedStateHandle?.set(SELECT_SHELF_BOOK, ref.key)
+        back()
+    }
+    fun returnToBookContents(ref: BookRef, chapter: String) = nav.returnToBookContents(ref, chapter)
+    fun read(ref: BookRef, chapter: String, epubFragment: String? = null, fromBookDetails: Boolean = false) {
         // 从书架/详情重新开始阅读时重新检查目录；连续切章走下面的交接入口。
         synchronized(this) { readerToc = null }
-        goReader(ref, chapter)
+        // 双栏书架里，详情和左侧的继续阅读按钮共用一个导航项。
+        nav.currentBackStackEntry?.takeIf { it.destination.route == "shelf" }?.savedStateHandle?.set(
+            SHELF_READER_DETAIL_BOOK, ref.key.takeIf { fromBookDetails })
+        go(readerRoute(ref, chapter))
+        if (ref.isLocal && epubFragment != null) {
+            nav.currentBackStackEntry?.savedStateHandle?.set(READER_EPUB_FRAGMENT, epubFragment)
+        }
     }
-    private fun goReader(ref: BookRef, chapter: String) = go("reader/${ref.provider}/${ref.id}/${Uri.encode(chapter)}")
+    private fun readerRoute(ref: BookRef, chapter: String) = "reader/${ref.provider}/${ref.id}/${Uri.encode(chapter)}"
     internal suspend fun prepareReaderChapter(ref: BookRef, id: String): ReaderHandoff {
         val binding = session.capture()
         val generation = store.chapterGeneration(ref)
@@ -226,8 +250,10 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         session.ensureCurrent(prepared.binding)
         check(prepared.generation == store.chapterGeneration(prepared.ref)) { "缓存已更新，请重新加载章节" }
         synchronized(this) { readerHandoff = prepared }
-        nav.popBackStack()
-        goReader(prepared.ref, prepared.id)
+        val current = requireNotNull(nav.currentBackStackEntry)
+        nav.navigate(readerRoute(prepared.ref, prepared.id)) {
+            popUpTo(current.destination.id) { inclusive = true }
+        }
     }
     fun openLink(text: String) {
         when(val link = BookLinks.parse(text)) {
@@ -365,8 +391,8 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
      * 提交绑定当前账号的云端意图，并把队列变换和失败信息接入 LocalStore。
      * 返回 true 表示仍待同步，不能当作远端已更新；返回 false 才表示此次发送成功。
      */
-    suspend fun cloudMutation(method: String, path: String, body: String? = null, contentType: String = "application/json", notifyQueued: Boolean = true): Boolean {
-        val binding = session.capture()
+    suspend fun cloudMutation(method: String, path: String, body: String? = null, contentType: String = "application/json", notifyQueued: Boolean = true,
+        binding: SessionBinding = session.capture()): Boolean {
         val account = binding.account ?: throw ApiException(401, "请先登录")
         val action = PendingAction(UUID.randomUUID().toString(), account, method, path, body, contentType)
         val queued = api.cloudMutations.submit(action, { transform -> store.update { it.updateCloudPending(transform) } }, { session.ensureCurrent(binding) }, onQueuedFailure = { error ->
@@ -385,13 +411,12 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         return queued
     }
     /** 显式云端收藏操作可同时为同一本书创建可选的本地副本。 */
-    suspend fun addCloudFavorite(book: BookCard, folderId: String): Boolean {
-        val binding = session.capture()
-        val path = if(book.ref.isWenku) "user/favored-wenku/$folderId/${book.ref.id}"
-            else "user/favored-web/$folderId/${book.ref.key}"
-        val queued = cloudMutation("PUT", path)
-        session.ensureCurrent(binding)
-        store.update { it.withCloudFavoriteLocalCopy(book) }
+    suspend fun addCloudFavorite(book: BookCard, folder: Folder, binding: SessionBinding = session.capture()): Boolean {
+        val queued = cloudMutation("PUT", book.ref.cloudFavoritePath(folder.id), binding = binding)
+        store.update {
+            session.ensureCurrent(binding)
+            it.withCloudFavoriteLocalCopy(book, folder.title)
+        }
         return queued
     }
     fun syncBook(ref: BookRef) {

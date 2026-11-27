@@ -4,9 +4,14 @@ import cc.novelia.app.data.model.LocalChapter
 import cc.novelia.app.data.model.LocalDocument
 import cc.novelia.app.data.model.LocalBilingualGroup
 import cc.novelia.app.data.model.LocalReadingContent
+import cc.novelia.app.data.model.UNAVAILABLE_EPUB_CHAPTER_TEXT
+import cc.novelia.app.data.model.displayChapterCount
+import cc.novelia.app.data.model.navigationToc
 import cc.novelia.app.data.storage.appJson
 import java.io.File
 import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,6 +20,31 @@ class DocumentStorageTest {
     private val original = LocalDocument("book", "中文书名", "txt", listOf(
         LocalChapter("chapter/1", "第一章", listOf("正文甲")),
         LocalChapter("chapter/2", "第二章", listOf("正文乙"))), sourceHash = "source")
+
+    @Test fun epubDisplayCountUsesTheOriginalDirectoryAndIgnoresIllustrationOnlyChapters() {
+        val directory = Files.createTempDirectory("document-chapter-count").toFile()
+        try {
+            val reads = mutableListOf<String>()
+            val storage = DocumentStorage(directory, { reads += it.name; it.readText() }, { file, text -> file.writeText(text) })
+            val image = "novelia-image:${"a".repeat(64)}"
+            val document = original.copy(format = "epub", chapters = listOf(
+                LocalChapter("cover", "封面", listOf(image)),
+                LocalChapter("art", "彩色插图", listOf("彩色插图", image)),
+                LocalChapter("unavailable", "图版", listOf(UNAVAILABLE_EPUB_CHAPTER_TEXT)),
+                LocalChapter("first", "第一章", listOf("第一章", image, "混有插图的正文")),
+                LocalChapter("continuation", "续页", listOf("第一章的未列出续页")),
+                LocalChapter("last", "末章", listOf("末章的正文")),
+            ), epubNavigationIds = listOf("art", "first", "last"))
+            assertEquals(2, document.displayChapterCount())
+            assertEquals(3, document.copy(epubNavigationIds = emptyList()).displayChapterCount())
+            val restored = storage.index(storage.save(document).id)
+            reads.clear()
+            assertEquals(2, storage.displayChapterCount(restored) {})
+            assertEquals(setOf("art", "first", "last").map { "${restored.chapterFiles[it]}.json" }.toSet(), reads.toSet())
+            assertEquals(document.chapters, storage.full(restored).chapters)
+            assertEquals(2, original.displayChapterCount())
+        } finally { directory.deleteRecursively() }
+    }
 
     @Test fun retainedDocumentIdsExcludeIndexesAndUncommittedFilesWithoutReadingBodies() {
         val directory = Files.createTempDirectory("retained-documents").toFile()
@@ -48,6 +78,52 @@ class DocumentStorageTest {
             assertEquals(upgraded, storage.chapter(next, "c"))
             assertEquals(upgraded, storage.full(storage.index("book")).chapters.single())
             assertEquals("jp-zh", storage.full(next).downloadMode)
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun epubTitleUpgradeUpdatesTheEntireIndexAtomicallyWithoutRewritingChapterFiles() {
+        val directory = Files.createTempDirectory("epub-title-upgrade").toFile()
+        try {
+            val source = File(directory, "book.epub")
+            ZipOutputStream(source.outputStream()).use { zip ->
+                mapOf(
+                    "META-INF/container.xml" to "<container><rootfile full-path='book.opf'/></container>",
+                    "book.opf" to """<package><manifest>
+                        <item id="chapter/1" href="one.xhtml"/><item id="chapter/2" href="two.xhtml"/><item id="ncx" href="toc.ncx"/>
+                        </manifest><spine toc="ncx"><itemref idref="chapter/1"/><itemref idref="chapter/2"/></spine></package>""",
+                    "toc.ncx" to """<ncx><navMap><navPoint><navLabel><text>第一章</text></navLabel>
+                        <content src="one.xhtml"/></navPoint></navMap></ncx>""",
+                    "one.xhtml" to "<html><head><title>卷名</title></head><body><h1>第一章</h1><p>正文甲</p></body></html>",
+                    "two.xhtml" to "<html><head><title>卷名</title></head><body><h1>第二章</h1><p>正文乙</p></body></html>",
+                ).forEach { (name, text) ->
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(text.toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+            }
+            val writes = mutableListOf<String>()
+            var failManifest = false
+            val storage = DocumentStorage(directory, { it.readText() }, { file, text ->
+                if (failManifest && file.name == "book.json") throw java.io.IOException("disk full")
+                writes += file.name
+                file.writeText(text)
+            })
+            val legacy = original.copy(format = "epub", chapters = original.chapters.map { it.copy(title = "卷名") }, epubTitleVersion = 1)
+            val index = storage.save(legacy)
+            writes.clear()
+            failManifest = true
+            assertThrows(java.io.IOException::class.java) { storage.recoverEpubTitles(index, source) }
+            assertEquals(legacy, storage.full(storage.index("book")))
+
+            failManifest = false
+            val upgraded = storage.recoverEpubTitles(index, source)
+            assertEquals(listOf("book.json"), writes)
+            assertEquals(index.chapterFiles, upgraded.chapterFiles)
+            assertEquals(upgraded, storage.index("book"))
+            assertEquals(listOf("chapter/1"), upgraded.navigationToc().map { it.chapterId })
+            assertEquals(original.chapters, storage.full(upgraded).chapters)
+            assertSame(upgraded, storage.recoverEpubTitles(upgraded, source))
+            assertEquals(listOf("book.json"), writes)
         } finally { directory.deleteRecursively() }
     }
 

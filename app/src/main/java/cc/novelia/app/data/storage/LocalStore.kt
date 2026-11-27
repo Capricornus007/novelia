@@ -13,6 +13,9 @@ import cc.novelia.app.data.chapters.clearChapterFreshness
 import cc.novelia.app.data.documents.DocumentHashIndex
 import cc.novelia.app.data.documents.DocumentStorage
 import cc.novelia.app.data.library.withoutBook
+import cc.novelia.app.data.library.LocalSeriesEdits
+import cc.novelia.app.data.library.withEditedLocalSeries
+import cc.novelia.app.data.library.withMountedVolumeReadingStatuses
 import cc.novelia.app.data.library.withoutBooks
 import cc.novelia.app.data.library.withDeletedBookRecords
 import cc.novelia.app.data.library.withMigratedDownloadLinks
@@ -28,6 +31,7 @@ import cc.novelia.app.data.model.LibraryState
 import cc.novelia.app.data.model.LocalChapter
 import cc.novelia.app.data.model.LocalDocument
 import cc.novelia.app.data.model.LocalReadingContent
+import cc.novelia.app.data.model.localDocumentSubtitle
 import cc.novelia.app.data.model.Position
 import cc.novelia.app.data.model.WebDetail
 import cc.novelia.app.files.DocumentTools
@@ -37,10 +41,13 @@ import cc.novelia.app.files.epub.EPUB_CONTENT_VERSION
 import cc.novelia.app.files.epub.contentMode
 import cc.novelia.app.files.epub.recoverEpubChapter
 import java.io.File
+import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
@@ -56,6 +63,7 @@ import kotlinx.serialization.encodeToString
  */
 class LocalStore(val context: Context, private val syncDevicePreferences: () -> Boolean = { false }) {
     internal val customThemes = cc.novelia.app.data.theme.CustomThemeStore(this)
+    internal val bookCovers = cc.novelia.app.data.images.BookCoverStore(File(context.filesDir, "book-covers"), context.cacheDir)
     private val stateFile = AtomicFile(File(context.filesDir, "library.json"))
     private val lastGoodFile = File(context.filesDir, "library-last-good.json")
     private val stateCodec = LibraryStateCodec(File(context.filesDir, "library-text"),
@@ -67,7 +75,11 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
         readLastGood = { AtomicFile(lastGoodFile).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() } },
         decode = stateCodec::decode
     )
-    private val mutable = MutableStateFlow(initial.state.withMigratedReadingHistory().withStableFolderIds().withMigratedDownloadLinks())
+    // 进程重启时原传输已结束，WorkManager 满足约束后才会再次发出请求。
+    private val mutable = MutableStateFlow(initial.state.copy(downloads = initial.state.downloads.map {
+        if (it.active) it.queued() else it
+    }).withMigratedReadingHistory().withStableFolderIds()
+        .withMigratedDownloadLinks().withMountedVolumeReadingStatuses())
     private val mutableRecoveryIssue = MutableStateFlow(initial.issue)
     // 损坏快照仍可能包含可恢复的引用，应保留其历史正文载荷。
     private val preserveTextHistory = initial.issue != null || context.filesDir.listFiles().orEmpty().any { it.name.startsWith("library-damaged-") }
@@ -102,7 +114,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     private val sourceIndexDelegate = lazy {
         val file = File(documentsDir, "source-index.json")
         val initial = runCatching { appJson.decodeFromString<Map<String, String>>(AtomicFile(file).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }) }.getOrDefault(emptyMap())
-        DocumentHashIndex(initial, { documentIndex(it).sourceHash }, { atomicText(file, appJson.encodeToString(it)) })
+        DocumentHashIndex(initial, { loadDocumentIndex(safeId(it)).sourceHash }, { atomicText(file, appJson.encodeToString(it)) })
     }
     private val sourceIndex by sourceIndexDelegate
     private var importBatchDepth = 0
@@ -124,19 +136,41 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
      * [transform] 应只计算新状态；编码和文件写入由单写入器异步处理。
      * 相同状态不触发写入，恢复保护期间直接忽略修改，界面可通过 [recoveryIssue] 提示用户。
      */
-    @Synchronized fun update(transform: (LibraryState) -> LibraryState) {
+    fun update(transform: (LibraryState) -> LibraryState) = update(null, transform)
+
+    /** 用户选中排序后立即请求保存书库快照。 */
+    internal suspend fun updateAndFlush(transform: (LibraryState) -> LibraryState) {
+        update(transform)
+        withContext(Dispatchers.IO) { persistence.flush() }
+    }
+
+    internal suspend fun saveLocalSeries(
+        ref: BookRef, creating: Boolean, edits: LocalSeriesEdits,
+        cover: (() -> InputStream)?, restoreDefaultCover: Boolean,
+    ) {
+        fun save(coverFile: File?) = synchronized(this) {
+            check(recoveryIssue.value == null) { "本地资料已保护，请先前往资料备份与恢复" }
+            val edited = state.value.withEditedLocalSeries(ref, creating, edits)
+            if(coverFile != null) bookCovers.installValidatedCover(ref, coverFile)
+            else if(restoreDefaultCover) bookCovers.restoreDefault(ref)
+            update { edited }
+        }
+        if(cover != null) bookCovers.withValidatedCover(cover, ::save)
+        else withContext(Dispatchers.IO) { save(null) }
+    }
+
+    @Synchronized private fun update(readingKey: String?, transform: (LibraryState) -> LibraryState) {
         // 调用方包括界面回调和阅读器销毁流程；恢复保护期间保持状态只读，
         // 避免在这些回调中抛异常，由持续显示的恢复提示说明原因。
         if (mutableRecoveryIssue.value != null) return
         val before = mutable.value
-        val raw = transform(before).withMigratedReadingHistory().withStableFolderIds(before)
+        val raw = transform(before).withMigratedReadingHistory().withStableFolderIds(before).withMountedVolumeReadingStatuses(before)
         // 启动恢复等调用经常没有实际修改，不为这些调用初始化同步配置或投影整份书库。
         if(raw == before) return
         val domains = WebDavProjection.affectedLibraryDomains(before, raw)
         val next = if(domains.isEmpty()) raw.copy(syncReplica = before.syncReplica) else {
             val includeDevices = syncDevicePreferences()
-            raw.copy(syncReplica = before.syncReplica.track(
-                WebDavProjection.library(before, domains, includeDevices), WebDavProjection.library(raw, domains, includeDevices), domains))
+            raw.copy(syncReplica = WebDavProjection.trackLibrary(before, raw, domains, includeDevices, readingKey))
         }
         if (next == mutable.value) return
         persistence.submit(Revision(++revision, next))
@@ -172,7 +206,8 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
         synchronized(diskLock) {
             synchronized(this@LocalStore) {
                 val before = mutable.value
-                val restored = transform(before).withMigratedReadingHistory().withStableFolderIds().withMigratedDownloadLinks()
+                val restored = transform(before).withMigratedReadingHistory().withStableFolderIds()
+                    .withMigratedDownloadLinks().withMountedVolumeReadingStatuses()
                 val domains = WebDavProjection.affectedLibraryDomains(before, restored)
                 val includeDevices = syncDevicePreferences()
                 val next = restored.copy(syncReplica = before.syncReplica.track(WebDavProjection.library(before, domains, includeDevices),
@@ -250,7 +285,8 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
         }
     }
     fun rememberSearch(query: String) { if (query.isNotBlank()) update { it.copy(recentSearches = (listOf(query) + it.recentSearches.filterNot { old -> old == query }).take(20)) } }
-    fun savePosition(ref: BookRef, position: Position, bookTitle: String = "") = update { it.withReadingPosition(ref, position, bookTitle) }
+    fun savePosition(ref: BookRef, position: Position, bookTitle: String = "") =
+        update(ref.key) { it.withReadingPosition(ref, position, bookTitle) }
     fun chapterFile(ref: BookRef, chapter: String) = File(cacheDir, hashName("${ref.key}/$chapter") + ".json")
     /** 优先复用已解码章节；缺失或损坏的磁盘缓存按未命中处理，交由上层决定联网或提示。 */
     fun cachedChapter(ref: BookRef, chapter: String): Chapter? = synchronized(chapterLock) {
@@ -372,13 +408,75 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     /** 轻量章节目录，用于阅读导航、搜索规划和导出元数据。 */
     fun documentIndex(id: String): LocalDocument = synchronized(documentLock) {
         val key = safeId(id)
-        documentMemory[key] ?: documentStorage.index(key).also { documentMemory.put(key, it) }
+        val index = loadDocumentIndex(key)
+        if (index.format != "epub" || recoveryIssue.value != null) return index
+        val updated = try { documentStorage.recoverEpubTitles(index, documentSource(key, "epub")) }
+        catch (_: Exception) { return index }
+        if (updated !== index) {
+            documentMemory.put(key, updated)
+            localChapterMemory.clear()
+        }
+        updated
     }
+
+    private fun loadDocumentIndex(id: String): LocalDocument =
+        documentMemory[id] ?: documentStorage.index(id).also { documentMemory.put(id, it) }
+
+    internal suspend fun restoreLocalShelfMetadata(books: List<BookCard>) = withContext(Dispatchers.IO) {
+        if(books.isEmpty() || recoveryIssue.value != null) return@withContext
+        val workContext = coroutineContext
+        val metadata = buildMap {
+            for(book in books) {
+                workContext.ensureActive()
+                val recovered = try { localShelfMetadata(book) { workContext.ensureActive() } }
+                catch(e: CancellationException) { throw e }
+                catch(_: Exception) { null }
+                if(recovered != null && recovered != book) put(book.ref, recovered)
+            }
+        }
+        if(metadata.isEmpty()) return@withContext
+        workContext.ensureActive()
+        update { state -> state.copy(books = state.books.map { saved ->
+            val book = saved.book
+            val recovered = metadata[book.ref] ?: return@map saved
+            saved.copy(book = book.copy(
+                authors = book.authors.takeIf { it.any(String::isNotBlank) } ?: recovered.authors,
+                localChapterCount = book.localChapterCount ?: recovered.localChapterCount,
+                subtitle = if(book.localChapterCount == null && recovered.localChapterCount != null) recovered.subtitle else book.subtitle,
+            ))
+        }) }
+    }
+
+    private fun localShelfMetadata(book: BookCard, checkCancelled: () -> Unit): BookCard? = synchronized(documentLock) {
+        val key = safeId(book.ref.id)
+        val source = documentSource(key, "epub")
+        if(book.subtitle.substringBefore(" · ") != "EPUB" && !source.isFile) return@synchronized null
+        val index = if(book.localChapterCount == null) documentIndex(key) else loadDocumentIndex(key)
+        if(index.format != "epub" || recoveryIssue.value != null) return@synchronized null
+        val authors = if(book.authors.any(String::isNotBlank)) book.authors
+            else index.authors ?: if(source.isFile) {
+                try {
+                    val updated = documentStorage.recoverEpubAuthors(index, source, checkCancelled)
+                    documentMemory.put(key, updated)
+                    updated.authors.orEmpty()
+                } catch(e: CancellationException) { throw e }
+                catch(_: Exception) { emptyList() }
+            } else emptyList()
+        val count = book.localChapterCount ?: documentDisplayChapterCount(index, checkCancelled)
+        book.copy(authors = authors, localChapterCount = count, subtitle = localDocumentSubtitle(index.format, count))
+    }
+
+    internal fun documentDisplayChapterCount(index: LocalDocument, checkCancelled: () -> Unit): Int? = synchronized(documentLock) {
+        try { documentStorage.displayChapterCount(index, checkCancelled) }
+        catch(e: CancellationException) { throw e }
+        catch(_: Exception) { null }
+    }
+
     fun documentChapter(id: String, chapterId: String): LocalChapter = synchronized(documentLock) {
         val index = documentIndex(id)
         val key = "${index.id}/${index.chapterFiles[chapterId] ?: chapterId}"
         localChapterMemory[key] ?: recoverDocumentChapter(index, documentStorage.chapter(index, chapterId)).also {
-            val current = documentIndex(id)
+            val current = loadDocumentIndex(index.id)
             localChapterMemory.put("${current.id}/${current.chapterFiles[chapterId] ?: chapterId}", it)
         }
     }
@@ -440,6 +538,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     fun removeDocument(id: String) = synchronized(documentLock) {
         check(recoveryIssue.value == null) { "本地资料已保护，请先前往资料备份与恢复" }
         val key = safeId(id)
+        bookCovers.restoreDefault(BookRef("local", key))
         documentMemory.remove(key)
         localChapterMemory.clear()
         sourceIndex.remove(key)
@@ -486,6 +585,9 @@ private fun paragraphsWeight(paragraphs: List<String>?): Long = paragraphs?.sumO
 private fun localContentWeight(content: LocalReadingContent?): Long = if (content == null) 0 else
     64L + content.inline.values.sumOf { marks -> 32L + marks.sumOf { 48L + textWeight(it.value) } } +
     content.notes.entries.sumOf { 48L + textWeight(it.key) + textWeight(it.value) } +
+    content.links.entries.sumOf { 72L + textWeight(it.key) + textWeight(it.value.chapterId) + textWeight(it.value.fragment) } +
+    content.anchors.keys.sumOf { 48L + textWeight(it) } +
+    content.imageDescriptions.values.sumOf { 48L + textWeight(it) } +
     content.secondary.size * 24L + content.groups.sumOf { group ->
         96L + group.original.size * 24L + group.translations.sumOf { 32L + it.size * 24L }
     }
@@ -495,4 +597,6 @@ private fun chapterWeight(chapter: Chapter): Long = 128 + textWeight(chapter.tit
     paragraphsWeight(chapter.gptParagraphs) + paragraphsWeight(chapter.sakuraParagraphs) + localContentWeight(chapter.localContent)
 private fun documentWeight(document: LocalDocument): Long = 128 + textWeight(document.name) +
     document.chapters.sumOf { 64 + textWeight(it.id) + textWeight(it.title) + paragraphsWeight(it.paragraphs) + localContentWeight(it.readingContent) } +
-    document.chapterFiles.entries.sumOf { 64 + textWeight(it.key) + textWeight(it.value) }
+    document.chapterFiles.entries.sumOf { 64 + textWeight(it.key) + textWeight(it.value) } +
+    document.epubNavigationIds.sumOf { textWeight(it) } +
+    document.epubNavigation.sumOf { 64 + textWeight(it.title) + textWeight(it.target?.chapterId) + textWeight(it.target?.fragment) }

@@ -33,18 +33,23 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.model.Page
 import cc.novelia.app.data.model.Position
@@ -58,6 +63,7 @@ import cc.novelia.app.ui.theme.LocalReducedMotion
 import cc.novelia.app.ui.components.media.RecoveringAsyncImage as AsyncImage
 import coil3.request.ImageRequest
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -151,6 +157,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 }
 
 internal data class MeasuredEInkChapter(val paragraphs: List<ReadingParagraph>, val layouts: Map<Int, StaticLayout>, val pages: List<StaticPage>)
+internal class MeasuredChapterLines(val layouts: Map<Int, StaticLayout>, val lines: List<PageLine>)
 private data class EInkMeasureInput(val paragraphs: List<ReadingParagraph>, val title: String, val typography: List<Any>, val width: Int, val height: Int, val density: Float, val fontScale: Float, val columns: Int)
 private data class EInkMeasurement(val input: EInkMeasureInput, val chapter: MeasuredEInkChapter)
 
@@ -167,6 +174,14 @@ private class SecondaryOpacity(private val alpha: Float) : CharacterStyle(), Upd
  */
 internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int, density: Density,
     readerTypeface: Typeface = Typeface.SANS_SERIF, title: String = "", checkCancelled: () -> Unit = {}): MeasuredEInkChapter {
+    val measured = measureChapterLines(paragraphs, settings, width, height, density, readerTypeface, title, checkCancelled)
+    val paired = paragraphs.indices.filterTo(mutableSetOf()) { paragraphs[it].parts.size > 1 }
+    val gap = with(density) { settings.resolvedParagraphSpacing.dp.roundToPx() }
+    return MeasuredEInkChapter(paragraphs, measured.layouts, paginateLines(measured.lines, height, gap, paired, checkCancelled))
+}
+
+internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int,
+    density: Density, readerTypeface: Typeface, title: String, checkCancelled: () -> Unit): MeasuredChapterLines {
     val layouts = mutableMapOf<Int, StaticLayout>()
     val typography = settings.readerTypography(density)
     val lineSpacingPx = with(density) { typography.lineSpacing.dp.toPx() }
@@ -230,9 +245,7 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
             }
         }
     }
-    val pairedParagraphs = paragraphs.indices.filterTo(mutableSetOf()) { paragraphs[it].parts.size > 1 }
-    return MeasuredEInkChapter(paragraphs, layouts,
-        paginateLines(lines, height, with(density) { settings.resolvedParagraphSpacing.dp.roundToPx() }, pairedParagraphs, checkCancelled))
+    return MeasuredChapterLines(layouts, lines)
 }
 
 /**
@@ -249,22 +262,30 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
     annotations: List<ReadingTextMatch> = emptyList(),
     highlightLayers: List<ReaderHighlightLayer> = listOfNotNull(activeMatch?.let { ReaderHighlightLayer(it, 1f) }),
     interactionEnabled: Boolean = true, contentPadding: PaddingValues = PaddingValues(0.dp), onNavigate: () -> Unit = {},
-    onNote: (String) -> Unit = {}, chapterTitle: String = "",
-    pageColumns: Int = 1,
+    onNote: (String) -> Unit = {}, chapterTitle: String = "", onLink: (String) -> Unit = {},
+    pageColumns: Int = 1, verticalFolds: List<IntRect> = emptyList(),
 ) {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
+    val pageTurnAxis = settings.pageTurnAxis
     val columns = pageColumns.coerceIn(1, 2)
-    val gutter = if(columns == 2) 16.dp else 0.dp
     val horizontalPadding = contentPadding.calculateLeftPadding(layoutDirection) + contentPadding.calculateRightPadding(layoutDirection)
+    val trackFold = columns == 2 && verticalFolds.isNotEmpty()
+    var windowPosition by remember(trackFold) { mutableStateOf<IntOffset?>(null) }
+    val pageWidthModifier = if(columns == 1) Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = settings.width.dp)
+        else Modifier
+    val foldPositionModifier = if(trackFold) Modifier.onGloballyPositioned { coordinates ->
+        val position = coordinates.positionInWindow()
+        windowPosition = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+    } else Modifier
     val context = LocalContext.current
     val font = rememberReaderFont(settings)
-    var expandedImage by remember { mutableStateOf<Any?>(null) }
+    var expandedImage by remember { mutableStateOf<Pair<Any, String?>?>(null) }
     val animate = !settings.eInkMode && !LocalEInkMode.current && !LocalReducedMotion.current && ValueAnimator.areAnimatorsEnabled()
     val turnDuration = if(columns == 2) AppMotion.Quick else AppMotion.Standard
     var pageOffset by remember { mutableFloatStateOf(0f) }
     var dragAxis by remember { mutableIntStateOf(0) }
-    var viewport by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
     var transitionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var previousPageIndex by remember(state.pages) { mutableIntStateOf(state.pageIndex) }
     var incomingOffset by remember { mutableFloatStateOf(0f) }
@@ -274,9 +295,9 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
     val latestPage by rememberUpdatedState(onPage)
     val canInteract = interactionEnabled && expandedImage == null
     // 页码、排版或交互状态改变后，不允许旧动画继续提交到新页面。
-    LaunchedEffect(state.pages, state.pageIndex, columns, animate, canInteract) {
+    LaunchedEffect(state.pages, state.pageIndex, columns, animate, canInteract, pageTurnAxis) {
         val from = previousPageIndex
-        val direction = (state.pageIndex - from).coerceIn(-1, 1)
+        val direction = (state.pageIndex - from).coerceIn(-1, 1) * pageTurnAxis
         val gestureCommitted = gestureTarget == state.pageIndex
         gestureTarget = null
         previousPageIndex = state.pageIndex
@@ -303,7 +324,7 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
             if (direction != 0) latestPage(direction)
         } else {
             val start = pageOffset
-            val target = if(direction == 0) 0f else if(direction > 0) -1f else 1f
+            val target = (-direction * pageTurnAxis).toFloat()
             transitionJob = dragScope.launch {
                 androidx.compose.animation.core.animate(start, target,
                     animationSpec = tween(if(direction == 0) AppMotion.Quick else turnDuration,
@@ -317,18 +338,19 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
         }
     }
     val latestSettle by rememberUpdatedState(settle)
+    val eInk = settings.eInkMode || LocalEInkMode.current
     val tapNavigation = rememberReaderTapNavigation(settings.tapPageTurn, canInteract, onToggleMenu, { direction ->
         if(transitionJob?.isActive != true) {
             dragAxis = 0
             pageOffset = 0f
             settle(direction)
         }
-    }, settings.resolvedTapZoneMap, onNavigate)
+    }, settings.resolvedTapZoneMap, onNavigate, showFeedback = settings.tapPageTurnFeedbackEnabled(eInk))
     BoxWithConstraints(
         modifier.background(background).clipToBounds()
-            .readerTapFeedback(tapNavigation, foreground, settings.eInkMode || LocalEInkMode.current)
+            .readerTapFeedback(tapNavigation, foreground, eInk)
             .readerTapNavigation(tapNavigation)
-            .pointerInput(settings.horizontalPageTurn, columns, animate, canInteract) {
+            .pointerInput(settings.horizontalPageTurn, columns, animate, canInteract, pageTurnAxis) {
                 if(!canInteract || !settings.horizontalPageTurn) return@pointerInput
                 var total = androidx.compose.ui.geometry.Offset.Zero
                 var axisLocked = false
@@ -347,7 +369,7 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
                         val speed = velocity.calculateVelocity().let { if(dragAxis == 0) it.x else it.y }
                         val fling = abs(speed) >= 750.dp.toPx() && abs(distance) >= viewConfiguration.touchSlop && speed * distance > 0f
                         val passed = abs(distance) >= 40.dp.toPx() || fling
-                        val direction = if((if(fling) speed else distance) < 0) 1 else -1
+                        val direction = swipePageDirection(if(fling) speed else distance, pageTurnAxis)
                         latestSettle(if(enabled && tapNavigation.canSwipe && passed) direction else 0)
                     }
                 ) { change, amount ->
@@ -366,24 +388,31 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
                         val extent = (if(dragAxis == 0) viewport.width else viewport.height).toFloat()
                         val delta = if(dragAxis == 0) amount.x else amount.y
                         if(extent > 0) {
-                            val direction = if(pageOffset + delta / extent < 0) 1 else -1
-                            val resistance = if(if(direction > 0) !state.canGoForward else !state.canGoBack) .15f else 1f
+                            val direction = swipePageDirection(pageOffset + delta / extent, pageTurnAxis)
+                            val resistance = if((direction > 0 && !state.canGoForward) || (direction < 0 && !state.canGoBack)) .15f else 1f
                             pageOffset = (pageOffset + delta * resistance / extent).coerceIn(-1f, 1f)
                         }
                     }
                 }
             }
             // 手势覆盖整个阅读区；限宽只作用于居中的正文和分页测量。
-            .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = settings.width.dp * columns + gutter).fillMaxWidth()
+            .then(pageWidthModifier).fillMaxWidth()
             .padding(if(columns == 1) contentPadding else PaddingValues(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding())).clipToBounds()
+            .then(foldPositionModifier)
     ) {
-        val width = if(columns == 1) constraints.maxWidth.coerceAtLeast(1) else
-            ((constraints.maxWidth - with(density) { gutter.roundToPx() }) / columns - with(density) { horizontalPadding.roundToPx() }).coerceAtLeast(1)
         val height = constraints.maxHeight.coerceAtLeast(1)
+        val spread = if(columns == 2 && constraints.hasBoundedWidth && constraints.hasBoundedHeight) with(density) {
+            val viewportBounds = IntRect(windowPosition ?: IntOffset.Zero, IntSize(constraints.maxWidth, height))
+            readerSpreadLayout(viewportBounds, if(windowPosition != null) verticalFolds else emptyList(),
+                settings.width.dp.roundToPx(), 16.dp.roundToPx(), (horizontalPadding / 2).roundToPx())
+        } else null
+        val width = spread?.pageWidth ?: constraints.maxWidth.coerceAtLeast(1)
+        val waitingForFoldPosition = trackFold && windowPosition == null
         val typography = listOf(settings.readerTypography(density), settings.paragraphSpacing, settings.weight, settings.resolvedIndentSize, settings.parallel, settings.underline, settings.secondaryAlpha, font.typeface, font.loading,
             settings.showEpubRuby, settings.epubFootnotePopup, settings.showEpubStyles)
         val input = EInkMeasureInput(paragraphs, chapterTitle, typography, width, height, density.density, density.fontScale, columns)
-        val measured by produceState<EInkMeasurement?>(null, input) {
+        val measured by produceState<EInkMeasurement?>(null, input, waitingForFoldPosition) {
+            if(waitingForFoldPosition) return@produceState
             if(value != null) delay(120)
             if (!font.loading && width != Constraints.Infinity && height != Constraints.Infinity) {
                 val next = withContext(Dispatchers.Default) {
@@ -394,14 +423,14 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
                 value = EInkMeasurement(input, next)
             }
         }
-        val chapter = measured?.takeIf { it.input == input && state.pages === it.chapter.pages }?.chapter
+        val chapter = measured?.takeIf { !waitingForFoldPosition && it.input == input && state.pages === it.chapter.pages }?.chapter
         SideEffect { if(chapter == null) state.invalidate() else state.confirm(chapter.pages) }
         if (chapter == null) Text("正在分页…", Modifier.align(Alignment.Center), color = foreground)
         else {
             BoxWithConstraints(Modifier.fillMaxSize().testTag(if(columns == 2) "reader-dual-page" else "reader-single-page").clipToBounds().onSizeChanged { viewport = it }) {
                 val extent = (if(dragAxis == 0) constraints.maxWidth else constraints.maxHeight).toFloat()
                 val shift = if(animate) pageOffset * extent else 0f
-                val direction = when { shift < 0 -> 1; shift > 0 -> -1; else -> 0 }
+                val direction = swipePageDirection(shift, pageTurnAxis)
                 @Composable fun body(firstPage: Int, offset: Float, opacity: Float = 1f) {
                     val spreadModifier = Modifier.fillMaxSize().graphicsLayer {
                             translationX = if(columns == 1 && dragAxis == 0) offset else 0f
@@ -410,17 +439,22 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
                         }.background(background)
                     @Composable fun page(index: Int, modifier: Modifier) {
                         PageBody(chapter.pages.getOrNull(index), chapter, settings, foreground, highlightLayers, annotations, density, context,
-                            tapNavigation, onSelect, imageModel, { expandedImage = it }, constraints.maxHeight,
-                            { if (canInteract) { tapNavigation.cancel(); onNote(it) } }, modifier)
+                            tapNavigation, onSelect, imageModel, { model, label -> expandedImage = model to label }, constraints.maxHeight,
+                            { if (canInteract) { tapNavigation.cancel(); onNote(it) } },
+                            { if (canInteract) { tapNavigation.cancel(); onLink(it) } }, modifier)
                     }
-                    if(columns == 1) page(firstPage, spreadModifier)
+                    if(spread == null) page(firstPage, spreadModifier)
                     else CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Row(spreadModifier) {
-                            page(firstPage, Modifier.weight(1f).fillMaxHeight().padding(horizontal = horizontalPadding / 2).clipToBounds().testTag("reader-left-page"))
-                            Box(Modifier.width(gutter).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                                Box(Modifier.width(1.dp).fillMaxHeight().background(foreground.copy(alpha = .12f)))
+                        val leftPage = firstPage + if(settings.rightToLeftPageTurn) 1 else 0
+                        val rightPage = firstPage + if(settings.rightToLeftPageTurn) 0 else 1
+                        val pageModifier = Modifier.width(with(density) { spread.pageWidth.toDp() }).fillMaxHeight().clipToBounds()
+                        Box(spreadModifier) {
+                            page(leftPage, Modifier.absoluteOffset { IntOffset(spread.leftPageX, 0) }.then(pageModifier).testTag("reader-left-page"))
+                            spread.dividerX?.let { x ->
+                                Box(Modifier.absoluteOffset { IntOffset(x - 1.dp.roundToPx() / 2, 0) }
+                                    .width(1.dp).fillMaxHeight().background(foreground.copy(alpha = .12f)))
                             }
-                            page(firstPage + 1, Modifier.weight(1f).fillMaxHeight().padding(horizontal = horizontalPadding / 2).clipToBounds().testTag("reader-right-page"))
+                            page(rightPage, Modifier.absoluteOffset { IntOffset(spread.rightPageX, 0) }.then(pageModifier).testTag("reader-right-page"))
                         }
                     }
                 }
@@ -440,20 +474,20 @@ internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: Re
                         }
                     }
                 } else if(animate && outgoing != null) {
-                    val pageDirection = (state.pageIndex - outgoing).coerceIn(-1, 1)
+                    val pageDirection = (state.pageIndex - outgoing).coerceIn(-1, 1) * pageTurnAxis
                     body(outgoing, (incomingOffset - pageDirection) * extent)
                     body(state.pageIndex, incomingOffset * extent)
                 } else {
                     val neighbor = state.pageIndex + direction * state.visiblePageCount
                     if(direction != 0 && neighbor >= 0 && neighbor < chapter.pages.size) {
-                        body(neighbor, shift + direction * extent)
+                        body(neighbor, shift + direction * pageTurnAxis * extent)
                     }
                     body(state.pageIndex, shift)
                 }
             }
         }
     }
-    expandedImage?.let { model -> IllustrationViewer(model) { expandedImage = null } }
+    expandedImage?.let { (model, description) -> IllustrationViewer(model, description = description) { expandedImage = null } }
 }
 
 /**
@@ -475,9 +509,10 @@ internal fun PageBody(
     tapNavigation: ReaderTapNavigation,
     onSelect: (ReadingParagraph) -> Unit,
     imageModel: (ReadingParagraph) -> Any?,
-    onExpandImage: (Any?) -> Unit,
+    onExpandImage: (Any, String?) -> Unit,
     viewportHeight: Int,
     onNote: (String) -> Unit,
+    onLink: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
 
@@ -510,8 +545,8 @@ internal fun PageBody(
                 Box(Modifier.fillMaxWidth().height(with(density) { viewportHeight.toDp() }).localizedCombinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = tapNavigation::click,
-                    onLongClickLabel = "放大查看插图", onLongClick = { onExpandImage(model) }), contentAlignment = Alignment.Center) {
-                    AsyncImage(request, "小说插图", Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                    onLongClickLabel = "放大查看插图", onLongClick = { if(model != null) onExpandImage(model, paragraph.imageDescription) }), contentAlignment = Alignment.Center) {
+                    AsyncImage(request, paragraph.imageDescription ?: "小说插图", Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                         onLoading = { failed = false }, onSuccess = { failed = false }, onError = { failed = true })
                     if(failed) IllustrationLoadError(model, foreground) {
                         AppTextButton(onClick = { retry++ }) { Text("重新加载插图", color = foreground) }
@@ -531,16 +566,14 @@ internal fun PageBody(
                         text = AnnotatedString(visibleText)
                         if(index == CHAPTER_HEADING_PARAGRAPH) heading()
                         val marked = layout.text as? Spanned
-                        customActions = marked?.getSpans(lines.first().start, lines.last().end, ReaderNoteSpan::class.java).orEmpty().map { note ->
-                            val label = marked!!.subSequence(marked.getSpanStart(note), marked.getSpanEnd(note))
-                            CustomAccessibilityAction(l("查看脚注 $label")) { onNote(note.body); true }
-                        }
+                        customActions = marked?.readerAccessibilityActions(lines.first().start, lines.last().end, onNote, onLink)
+                            .orEmpty().map { CustomAccessibilityAction(l(it.label), it.action) }
                     }
                     .then(if(paragraph == null) Modifier.localizedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                         onClickLabel = "显示或收起阅读工具栏", onClick = tapNavigation::click)
                     else Modifier.readerInlineActions({ position ->
-                        val note = position?.let { layout.noteAt(it.x / drawScale, it.y / drawScale + top) }
-                        if (note != null) onNote(note) else tapNavigation.click()
+                        val action = position?.let { layout.inlineActionAt(it.x / drawScale, it.y / drawScale + top) }
+                        if (action != null) action.activate(onNote, onLink) else tapNavigation.click()
                     }, { onSelect(paragraph) }))) {
                     drawIntoCanvas { canvas ->
                         val native = canvas.nativeCanvas

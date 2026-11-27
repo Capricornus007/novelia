@@ -19,6 +19,7 @@ import cc.novelia.app.data.webdav.WebDavSchema.arrayStrings
 import cc.novelia.app.data.catalog.KeywordEntry
 import cc.novelia.app.data.catalog.KeywordLibrary
 import cc.novelia.app.data.catalog.KeywordLibraryFormat
+import cc.novelia.app.data.library.withMountedVolumeReadingStatuses
 import cc.novelia.app.data.model.BookCard
 import cc.novelia.app.data.model.DEFAULT_FOLDER
 import cc.novelia.app.data.model.DEFAULT_FOLDER_ID
@@ -64,14 +65,32 @@ object WebDavProjection {
             before.hideUnavailableComments != after.hideUnavailableComments || before.hideLocalFavorites != after.hideLocalFavorites ||
             before.hideCloudFavorites != after.hideCloudFavorites ||
             before.autoCollapseCloudFilters != after.autoCollapseCloudFilters || before.autoSaveCloudFavoritesLocally != after.autoSaveCloudFavoritesLocally ||
+            before.autoSaveLocalFavoritesToCloud != after.autoSaveLocalFavoritesToCloud ||
             before.clipboardLinkHints != after.clipboardLinkHints || before.keywordLimit != after.keywordLimit) add(SyncDomain.SETTINGS)
     }
 
-    fun library(state: LibraryState, domains: Set<SyncDomain> = libraryDomains, includeDevicePreferences: Boolean = false): SyncProjection = domains.filter { it in libraryDomains }.associateWith { domain ->
+    internal fun trackLibrary(before: LibraryState, after: LibraryState, domains: Set<SyncDomain>,
+        includeDevicePreferences: Boolean, readingKey: String?): SyncReplica {
+        // 首次编辑和旧历史迁移仍需登记全部记录。其他域（例如同时更新的收藏）始终按原规则投影。
+        val key = readingKey?.takeIf { before.historyMigrated }
+        fun project(state: LibraryState) = libraryProjection(state, domains, includeDevicePreferences) { domain ->
+            key?.takeIf { domain in before.syncReplica.documents }
+        }
+        return before.syncReplica.track(project(before), project(after), domains)
+    }
+
+    fun library(state: LibraryState, domains: Set<SyncDomain> = libraryDomains, includeDevicePreferences: Boolean = false): SyncProjection =
+        libraryProjection(state, domains, includeDevicePreferences) { null }
+
+    private fun <T : Any> Map<String, T>.readingRecord(key: String?): Map<String, T> =
+        if (key == null) this else this[key]?.let { mapOf(key to it) }.orEmpty()
+
+    private fun libraryProjection(state: LibraryState, domains: Set<SyncDomain>, includeDevicePreferences: Boolean,
+        readingKey: (SyncDomain) -> String?): SyncProjection = domains.filter { it in libraryDomains }.associateWith { domain ->
         when (domain) {
             SyncDomain.SETTINGS -> settings(state, includeDevicePreferences)
             SyncDomain.FAVORITES -> favorites(state)
-            SyncDomain.PROGRESS -> state.positions.filterKeys(::isNetworkKey).mapValues { (key, value) ->
+            SyncDomain.PROGRESS -> state.positions.readingRecord(readingKey(domain)).filterKeys(::isNetworkKey).mapValues { (key, value) ->
                 val settings = state.bookSettings[key] ?: state.reader
                 val position = json.encodeToJsonElement(Position.serializer(), value).jsonObject.filterKeys { it in positionFields }.toMutableMap()
                 position["sourceParagraph"] = (value.sourceParagraph ?: (value.index - 1).coerceAtLeast(0)).let(::JsonPrimitive)
@@ -84,7 +103,7 @@ object WebDavProjection {
                 if (domain == SyncDomain.NOTES) fields["text"] = JsonPrimitive(note.text)
                 note.id to JsonObject(fields)
             }
-            SyncDomain.HISTORY -> state.readingHistory.filter { (key, value) -> isNetworkKey(key) && value.bookKey == key }
+            SyncDomain.HISTORY -> state.readingHistory.readingRecord(readingKey(domain)).filter { (key, value) -> isNetworkKey(key) && value.bookKey == key }
                 .mapValues { (_, value) -> json.encodeToJsonElement(ReadingHistoryEntry.serializer(), value).jsonObject }
             SyncDomain.KEYWORDS -> emptyMap()
         }
@@ -99,6 +118,7 @@ object WebDavProjection {
             "hideLocalFavorites" to JsonPrimitive(state.hideLocalFavorites), "hideCloudFavorites" to JsonPrimitive(state.hideCloudFavorites),
             "autoCollapseCloudFilters" to JsonPrimitive(state.autoCollapseCloudFilters),
             "autoSaveCloudFavoritesLocally" to JsonPrimitive(state.autoSaveCloudFavoritesLocally),
+            "autoSaveLocalFavoritesToCloud" to JsonPrimitive(state.autoSaveLocalFavoritesToCloud),
             "clipboardLinkHints" to JsonPrimitive(state.clipboardLinkHints), "keywordLimit" to (state.keywordLimit?.let(::JsonPrimitive) ?: JsonNull)
         ).asObject())
         put(READER, reader(state.reader, includeDevicePreferences))
@@ -147,11 +167,11 @@ object WebDavProjection {
         val previous = state.syncReplica.documents[SyncDomain.FAVORITES]
         val included = folderIds.filter { (name, id) ->
             val deleted = previous?.records?.get(FOLDER + id)?.let { WebDavMerge.winner(it.existence, true)?.deleted } == true
-            !deleted || state.books.any { !it.book.ref.isLocal && (it.folderId == id || it.folder == name) }
+            !deleted || state.books.any { it.book.ref.isOnline && (it.folderId == id || it.folder == name) }
         }
         included.forEach { (name, id) -> put(FOLDER + id, mapOf("name" to JsonPrimitive(name)).asObject()) }
         put(ORDER, mapOf("ids" to strings(included.values.toList())).asObject())
-        state.books.filterNot { it.book.ref.isLocal }.sortedBy { it.book.ref.key }.forEach { saved ->
+        state.books.filter { it.book.ref.isOnline }.sortedBy { it.book.ref.key }.forEach { saved ->
             val portable = saved.book.copy(cover = saved.book.cover?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
                 volumeIds = saved.book.volumeIds.filter { !it.startsWith("local/") && '/' !in it })
             val book = json.encodeToJsonElement(BookCard.serializer(), portable).jsonObject.filterKeys { it in portableBookFields }
@@ -274,6 +294,7 @@ object WebDavProjection {
             hideLocalFavorites = bool("hideLocalFavorites", state.hideLocalFavorites), hideCloudFavorites = bool("hideCloudFavorites", state.hideCloudFavorites),
             autoCollapseCloudFilters = bool("autoCollapseCloudFilters", state.autoCollapseCloudFilters),
             autoSaveCloudFavoritesLocally = bool("autoSaveCloudFavoritesLocally", state.autoSaveCloudFavoritesLocally),
+            autoSaveLocalFavoritesToCloud = bool("autoSaveLocalFavoritesToCloud", state.autoSaveLocalFavoritesToCloud),
             clipboardLinkHints = bool("clipboardLinkHints", state.clipboardLinkHints),
             keywordLimit = if (values != null && "keywordLimit" in values) values["keywordLimit"]?.jsonPrimitive?.intOrNull else state.keywordLimit,
             reader = globalReader, bookSettings = bookSettings)
@@ -304,8 +325,8 @@ object WebDavProjection {
         val order = orderedIds(records[ORDER], names.keys, DEFAULT_FOLDER_ID)
         val folders = order.map { names.getValue(it) }.toMutableList()
         val folderIds = names.entries.associate { it.value to it.key }.toMutableMap()
-        // 本地文件仍保留其文件、分卷挂载、收藏夹等关联资料。
-        val localBooks = state.books.filter { it.book.ref.isLocal }.map { saved ->
+        // 本地总集和文件保留其分卷挂载及收藏夹归属。
+        val localBooks = state.books.filterNot { it.book.ref.isOnline }.map { saved ->
             val id = saved.folderId ?: state.folderIds[saved.folder] ?: legacyFolderId(saved.folder)
             val folderName = names[id] ?: saved.folder
             if (folderName !in folders) { folders += folderName; folderIds[folderName] = id }
@@ -314,18 +335,22 @@ object WebDavProjection {
         val localByKey = state.books.associateBy { it.book.ref.key }
         val remote = records.filterKeys { !it.startsWith("@") }.map { (key, fields) ->
             val book = json.decodeFromJsonElement(BookCard.serializer(), fields.getValue("book"))
-            require(book.ref.key == key && !book.ref.isLocal) { "收藏书目身份不一致" }
+            require(book.ref.key == key && book.ref.isOnline) { "收藏书目身份不一致" }
             val folderId = fields.getValue("folderId").jsonPrimitive.content.takeIf { it in names } ?: DEFAULT_FOLDER_ID
             val old = localByKey[key]
+            val encodedStatus = fields.getValue("status")
+            val statusControl = WebDavReadingStatus.control(encodedStatus)
+            val status = if(book.ref.isWenku && statusControl?.automatic == true) {
+                old?.takeIf { it.readingStatusControl?.automatic == true }?.status ?: "想读"
+            } else WebDavReadingStatus.status(encodedStatus)
             (old ?: cc.novelia.app.data.model.SavedBook(book)).copy(
                 // 原站关系与本机分卷整理状态不由 WebDAV 改写。
                 book = book.copy(favored = old?.book?.favored, cloudReading = old?.book?.cloudReading),
                 folder = names.getValue(folderId), folderId = folderId, pinned = fields.getValue("pinned").jsonPrimitive.booleanOrNull!!,
-                status = WebDavReadingStatus.status(fields.getValue("status")),
-                readingStatusControl = WebDavReadingStatus.control(fields.getValue("status")),
+                status = status, readingStatusControl = statusControl,
                 addedAt = fields.getValue("addedAt").jsonPrimitive.longOrNull!!)
         }
-        return state.copy(books = localBooks + remote, folders = folders, folderIds = folderIds)
+        return state.copy(books = localBooks + remote, folders = folders, folderIds = folderIds).withMountedVolumeReadingStatuses()
     }
 
     private fun applyAnnotations(state: LibraryState, documents: Map<SyncDomain, SyncDocument>): LibraryState {

@@ -60,7 +60,7 @@
 | 入口 | 当前策略 |
 | --- | --- |
 | 自动预读 | 沿 `nextId` 顺序读取，最多五章，失败不阻断正文 |
-| 手动缓存 | 每批最多 200 章、最多三个 worker；复用已有缓存，取消或失败后保留已完成部分 |
+| 手动缓存 | 每批最多 200 章，多本书合计最多同时缓存三章。关闭弹窗后继续，回到同一本书可查看进度或取消。进程退出后，已落盘章节保留，再次提交相同范围会跳过已有章节 |
 | 译文新鲜度 | 使用单独记录的获取时间，不用文件访问时间代替 |
 
 实现见 [ChapterOffline.kt](../../app/src/main/java/cc/novelia/app/data/chapters/ChapterOffline.kt)。章节预读的“仅 Wi-Fi”检查 Wi-Fi transport；文件下载的同名设置使用 WorkManager `UNMETERED`，即非计费网络。
@@ -100,6 +100,6 @@
 
 ## 下载与验证
 
-下载使用独立的两个调度槽，流式写入临时文件，再检查账号、任务 ID、workId 和暂停状态后提交。普通失败等待手动重试，重新开始从头下载，没有 Range 续传。镜像路由和重定向会剥离跨来源凭据。完整任务规则见[文件与下载](../features/files-and-downloads.md)。
+整本文件下载使用独立的调度器，默认同时下载两本，可在“书架与下载”中调整。文件先流式写入临时文件，再检查账号、任务 ID、workId 和暂停状态后提交。同一任务遇到瞬时中断时可按条件续传，手动重新开始从头下载。镜像路由和重定向会剥离跨来源凭据。完整任务规则见[文件与下载](../features/files-and-downloads.md)。
 
 修改网络优先看 `ApiContractTest`、`SessionIsolationTest`、`SharedRequestTest`、`CloudMutationQueueTest` 和 `BoundCloudSyncTest`。目录与命令见[测试指南](../quality/testing.md)。MockWebServer 验证客户端协议，真实 WebView、Keystore 和服务端兼容性另行验收。

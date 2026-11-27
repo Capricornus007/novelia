@@ -35,6 +35,7 @@ import cc.novelia.app.data.model.readingAppearance
 import cc.novelia.app.data.model.withReadingAppearance
 import cc.novelia.app.reader.*
 import cc.novelia.app.ui.components.base.AppScrollColumn
+import cc.novelia.app.ui.components.base.AppSwitch
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.ChoiceRow
 import cc.novelia.app.ui.components.base.TogglePreference
@@ -42,6 +43,7 @@ import cc.novelia.app.ui.markdown.format
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.theme.AppMotion
+import cc.novelia.app.ui.theme.LocalEInkMode
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.motionClickable
 import kotlin.math.roundToInt
@@ -64,6 +66,7 @@ import cc.novelia.app.ui.i18n.Text
     defaultSettings: ReaderSettings? = null,
     onEditTapZones: (() -> Unit)? = null, onShowTapTutorial: (() -> Unit)? = null,
     onTextReplacements: (() -> Unit)? = null,
+    epubTocIncludeUnlisted: Boolean? = null, onEpubTocIncludeUnlisted: (Boolean) -> Unit = {},
     onChange: (ReaderSettings) -> Unit) {
     val density = LocalDensity.current
     val dpValue = remember(value, density) { value.inDp(density) }
@@ -71,7 +74,7 @@ import cc.novelia.app.ui.i18n.Text
     LaunchedEffect(value, dpValue) { if(value != dpValue) latestChange(dpValue) }
     ReaderPreferencesContent(dpValue.readingAppearance(), perBook, onPerBook, state, modifier, headerActions,
         livePreview, defaultSettings?.inDp(density)?.copy(nightReading = dpValue.nightReading)?.readingAppearance(),
-        onEditTapZones, onShowTapTutorial, onTextReplacements, dpValue, onChange) { edited ->
+        onEditTapZones, onShowTapTutorial, onTextReplacements, dpValue, onChange, epubTocIncludeUnlisted, onEpubTocIncludeUnlisted) { edited ->
         onChange(dpValue.withReadingAppearance(edited))
     }
 }
@@ -80,13 +83,14 @@ import cc.novelia.app.ui.i18n.Text
     state: ReaderPreferencesState, modifier: Modifier, headerActions: @Composable RowScope.() -> Unit,
     livePreview: Boolean, defaultSettings: ReaderSettings?, onEditTapZones: (() -> Unit)?,
     onShowTapTutorial: (() -> Unit)?, onTextReplacements: (() -> Unit)?, storedValue: ReaderSettings,
-    onStoredChange: (ReaderSettings) -> Unit, onChange: (ReaderSettings) -> Unit) {
+    onStoredChange: (ReaderSettings) -> Unit, epubTocIncludeUnlisted: Boolean?, onEpubTocIncludeUnlisted: (Boolean) -> Unit,
+    onChange: (ReaderSettings) -> Unit) {
     val defaults = defaultSettings.takeIf { perBook == true }
     val typography = requireNotNull(value.typographyDp)
     val defaultTypography = defaults?.typographyDp
     var tab by state.tab
     var previewZones by remember { mutableStateOf(false) }
-    var statusBarExpanded by rememberSaveable { mutableStateOf(false) }
+    var expandedBar by rememberSaveable { mutableStateOf("") }
     var nightEditorOpen by rememberSaveable { mutableStateOf(false) }
     var nightEditorTab by rememberSaveable { mutableIntStateOf(0) }
     fun editNight(tab: Int = 0) { nightEditorTab = tab; nightEditorOpen = true }
@@ -96,7 +100,7 @@ import cc.novelia.app.ui.i18n.Text
             nightEditorOpen = false
         })
     if(previewZones) ReaderTapZonePreview(value, onSave = {
-        onChange(value.copy(tapZoneMap = ReaderTapZoneMap.encode(it)))
+        onChange(value.withTapZoneMap(it))
         previewZones = false
     }, onDismiss = { previewZones = false })
     Column(modifier) {
@@ -111,7 +115,7 @@ import cc.novelia.app.ui.i18n.Text
             if(perBook != null) Row(Modifier.toggleable(perBook, role = Role.Switch, onValueChange = onPerBook).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("仅应用于这本书", style = MaterialTheme.typography.labelSmall)
-                Switch(perBook, onCheckedChange = null)
+                AppSwitch(perBook, onCheckedChange = null)
             }
         }
         PrimaryTabRow(tab) {
@@ -169,6 +173,17 @@ import cc.novelia.app.ui.i18n.Text
                                 else -> "整章连续排列，上下滑动浏览，不提前拆成独立页面。"
                             },
                                 Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if(value.staticPagination) {
+                                ChoiceRow("翻页方向", ReaderSettings.PAGE_DIRECTION_LABELS, if(value.rightToLeftPageTurn) 1 else 0,
+                                    defaultSelected = defaults?.let {
+                                        val rightToLeft = if(value.rowPagination) it.rowRightToLeft else it.horizontalRightToLeft
+                                        if(rightToLeft) 1 else 0
+                                    }) { index ->
+                                    val rightToLeft = index == 1
+                                    onChange(if(value.rowPagination) value.copy(rowRightToLeft = rightToLeft)
+                                        else value.copy(horizontalRightToLeft = rightToLeft))
+                                }
+                            }
                             if(value.paginationMode == "auto") Box(Modifier.testTag("reader-dual-page-toggle")) {
                                 TogglePreference("宽屏双页", "阅读区域足够宽时并排显示两页，每次翻过两页；窗口变窄后自动恢复单页",
                                     value.horizontalDualPage, defaultValue = defaults?.horizontalDualPage) { onChange(value.copy(horizontalDualPage = it)) }
@@ -184,6 +199,12 @@ import cc.novelia.app.ui.i18n.Text
                             TogglePreference("点击区域翻页", if(value.tapPageTurn) "在正文覆盖层调整区域大小，分别设置单击和双击动作" else "开启后可配置区域大小，以及翻页、目录和工具栏等点击动作",
                                 value.tapPageTurn, defaultValue = defaults?.tapPageTurn) { onChange(value.copy(tapPageTurn = it)) }
                             if(value.tapPageTurn) {
+                                val eInk = LocalEInkMode.current
+                                TogglePreference("点击翻页高亮", "点击翻页时短暂显示所点区域",
+                                    value.tapPageTurnFeedbackEnabled(value.eInkMode || eInk),
+                                    defaultValue = defaults?.let { it.tapPageTurnFeedbackEnabled(it.eInkMode || eInk) }) {
+                                    onChange(value.copy(tapPageTurnFeedback = it))
+                                }
                                 val currentMap = value.resolvedTapZoneMap
                                 AppTextButton(onClick = { if(onEditTapZones != null) onEditTapZones() else previewZones = true },
                                     modifier = Modifier.padding(horizontal = 12.dp).testTag("tap-zone-open-editor")) {
@@ -195,7 +216,8 @@ import cc.novelia.app.ui.i18n.Text
                                     modifier = Modifier.padding(horizontal = 12.dp)) { Text("查看点击分区教程") }
                             }
                             if(value.staticPagination) {
-                                TogglePreference("左右翻页", "向左滑动下一页，向右滑动上一页", value.horizontalPageTurn, defaultValue = defaults?.horizontalPageTurn) { onChange(value.copy(horizontalPageTurn = it)) }
+                                val hint = if(value.rightToLeftPageTurn) "向右滑动下一页，向左滑动上一页" else "向左滑动下一页，向右滑动上一页"
+                                TogglePreference("左右翻页", hint, value.horizontalPageTurn, defaultValue = defaults?.horizontalPageTurn) { onChange(value.copy(horizontalPageTurn = it)) }
                             }
                             TogglePreference("显示翻页按钮", if(value.staticPagination) "显示上一页、下一页按钮" else "显示上一屏、下一屏，每次移动约一屏正文", value.showPageButtons, defaultValue = defaults?.showPageButtons) { onChange(value.copy(showPageButtons = it)) }
                             TogglePreference("列表与面板翻屏按钮", "电子纸模式下显示目录、设置等面板的上一屏／下一屏；关闭后仍可滑动翻屏", value.showEInkScreenButtons, defaultValue = defaults?.showEInkScreenButtons) { onChange(value.copy(showEInkScreenButtons = it)) }
@@ -212,12 +234,24 @@ import cc.novelia.app.ui.i18n.Text
                             Text("仅在阅读器中锁定方向，退出阅读后恢复跟随系统。", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
                             TogglePreference("宽屏显示目录", "平板和横屏时在正文旁显示目录，可随时收起", value.showWideToc,
                                 defaultValue = defaults?.showWideToc) { onChange(value.copy(showWideToc = it)) }
+                            if(epubTocIncludeUnlisted != null) TogglePreference("显示原书目录之外的条目",
+                                "仅对本书生效。额外条目可能是插图或正文续页。", epubTocIncludeUnlisted, onChange = onEpubTocIncludeUnlisted)
                             TogglePreference("屏幕常亮", "仅在阅读器中生效", value.keepScreenOn, defaultValue = defaults?.keepScreenOn) { onChange(value.copy(keepScreenOn = it)) }
                         }
-                        ReaderPreferenceSection("工具栏", "底栏信息、进度与透明度", Icons.Outlined.Tune) {
-                            TogglePreference("底部阅读信息", "选择显示内容并调整顺序，关闭后保留配置", value.showReadingStatusBar, defaultValue = defaults?.showReadingStatusBar) { onChange(value.copy(showReadingStatusBar = it)) }
-                            if(value.showReadingStatusBar) ReaderPreferenceGroup("底栏内容与顺序", value.resolvedReadingStatusItems.joinToString(" · ") { cc.novelia.app.data.model.ReaderStatusItems.labels.getValue(it) }.ifEmpty { "未选择内容" }, statusBarExpanded, { statusBarExpanded = !statusBarExpanded }) {
-                                ReaderStatusBarPreferences(value.resolvedReadingStatusItems, defaults?.resolvedReadingStatusItems ?: cc.novelia.app.data.model.ReaderStatusItems.defaults) { onChange(value.copy(readingStatusItems = it)) }
+                        ReaderPreferenceSection("工具栏", "顶底栏信息、进度与透明度", Icons.Outlined.Tune) {
+                            for(top in listOf(true, false)) {
+                                val edge = if(top) "顶" else "底"
+                                val enabled = if(top) value.showTopReadingStatusBar else value.showReadingStatusBar
+                                TogglePreference("${edge}部阅读信息", "", enabled, defaultValue = defaults?.let { if(top) it.showTopReadingStatusBar else it.showReadingStatusBar }) {
+                                    onChange(if(top) value.copy(showTopReadingStatusBar = it) else value.copy(showReadingStatusBar = it))
+                                }
+                                if(enabled) {
+                                    val items = if(top) value.resolvedTopReadingStatusItems else value.resolvedReadingStatusItems
+                                    ReaderPreferenceGroup("${edge}栏内容与顺序", items.joinToString(" · ") { cc.novelia.app.data.model.ReaderStatusItems.labels.getValue(it) }.ifEmpty { "无" },
+                                        expandedBar == edge, { expandedBar = if(expandedBar == edge) "" else edge }) {
+                                        ReaderStatusBarPreferences(value, top, defaults) { onChange(if(top) value.copy(topReadingStatusItems = it) else value.copy(readingStatusItems = it)) }
+                                    }
+                                }
                             }
                             TogglePreference("阅读时隐藏状态栏", "隐藏顶部时间、电量和 Wi-Fi 等图标；从顶部下滑可临时显示，退出阅读后恢复", value.hideStatusBar, defaultValue = defaults?.hideStatusBar) { onChange(value.copy(hideStatusBar = it)) }
                             TogglePreference("阅读进度条", "展开工具栏时显示，可快速跳转本章位置", value.showProgressBar, defaultValue = defaults?.showProgressBar) { onChange(value.copy(showProgressBar = it)) }

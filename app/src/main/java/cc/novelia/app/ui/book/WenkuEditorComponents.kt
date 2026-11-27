@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.book
 
+import cc.novelia.app.ui.theme.appPanelShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -110,8 +111,8 @@ internal fun WenkuEditorField(
     keyboardType: KeyboardType = KeyboardType.Text,
     isError: Boolean = false,
 ) {
-    OutlinedTextField(value, onValueChange, label = { Text(label) },
-        modifier = modifier.fillMaxWidth(), shape = appRoundedCornerShape(16.dp),
+    AppTextField(value, onValueChange, label = { Text(label) },
+        modifier = modifier.fillMaxWidth(),
         minLines = minLines, singleLine = singleLine, isError = isError,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         supportingText = hint?.let { { Text(it) } })
@@ -122,10 +123,16 @@ internal fun WenkuEditorField(
 internal fun WenkuEditorFieldPair(first: @Composable () -> Unit, second: @Composable () -> Unit) {
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if(maxWidth / fontScale >= 520.dp) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        // 改变每行数量时保留输入节点，以便正在进行的焦点和配色动画继续使用同一字段。
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = if (maxWidth / fontScale >= 520.dp) 2 else 1,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             Box(Modifier.weight(1f)) { first() }
             Box(Modifier.weight(1f)) { second() }
-        } else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { first(); second() }
+        }
     }
 }
 
@@ -186,7 +193,7 @@ internal fun WenkuVolumeEditorDialog(existing: WenkuVolume, onDismiss: () -> Uni
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center) {
             val compact = maxHeight / LocalDensity.current.fontScale.coerceAtLeast(1f) < 360.dp
-            Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth(), shape = appRoundedCornerShape(28.dp),
+            Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth(), shape = appPanelShape(),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = if(compact) 8.dp else 20.dp),
                     verticalArrangement = Arrangement.spacedBy(if(compact) 8.dp else 16.dp)) {

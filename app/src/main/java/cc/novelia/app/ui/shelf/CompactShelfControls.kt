@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package cc.novelia.app.ui.shelf
 
+import cc.novelia.app.ui.theme.DefaultShapes
+import cc.novelia.app.ui.theme.appControlShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
@@ -18,40 +20,48 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.catalog.CharacterCountFilter
+import cc.novelia.app.data.library.CUSTOM_SHELF_SORT
 import cc.novelia.app.data.library.ShelfBookType
 import cc.novelia.app.data.library.readingStatuses
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
+import cc.novelia.app.data.model.DEFAULT_FOLDER_ID
+import cc.novelia.app.data.model.FavoriteFolderOrder
+import cc.novelia.app.data.model.Folder
 import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.i18n.Text
 
 /** 日常仅保留收藏夹/搜索/筛选，以及数量/排序；筛选草稿确认后才影响书架。 */
 @Composable internal fun LocalShelfFilters(
     localFiles: Boolean, type: ShelfBookType, onType: (ShelfBookType) -> Unit,
-    folders: List<String>, folder: String, onFolder: (String) -> Unit,
+    folders: List<Folder>, folder: String, onFolder: (String) -> Unit,
     sort: Int, onSort: (Int) -> Unit, query: String, onQuery: (String) -> Unit,
     status: String, onStatus: (String) -> Unit, expanded: Boolean, onExpanded: (Boolean) -> Unit,
     maxHeight: Dp, onCreateFolder: () -> Unit, onRenameFolder: () -> Unit, onDeleteFolder: () -> Unit,
     characters: CharacterCountFilter = CharacterCountFilter(), onCharacters: (CharacterCountFilter) -> Unit = {},
     countLabel: String = "", visible: Boolean = true, active: Boolean = true, modifier: Modifier = Modifier,
     grid: Boolean? = null, onToggleLayout: () -> Unit = {},
+    folderOrder: FavoriteFolderOrder = FavoriteFolderOrder(), onOrderFolders: ((FavoriteFolderOrder) -> Unit)? = null,
+    collapsed: Boolean = false,
+    footer: @Composable () -> Unit = {},
     trailingContent: @Composable () -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var folderMenu by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
-    val types = if(localFiles) listOf(ShelfBookType.All, ShelfBookType.Wenku, ShelfBookType.Local)
-        else listOf(ShelfBookType.All, ShelfBookType.Web, ShelfBookType.Wenku, ShelfBookType.Local)
-    val labels = if(localFiles) listOf("全部文件", "文库分卷", "本地小说") else listOf("全部", "网络小说", "文库小说", "本地小说")
+    val types = if(localFiles) listOf(ShelfBookType.All, ShelfBookType.Wenku, ShelfBookType.Local, ShelfBookType.Series)
+        else listOf(ShelfBookType.All, ShelfBookType.Web, ShelfBookType.Wenku, ShelfBookType.Local, ShelfBookType.Series)
+    val labels = if(localFiles) listOf("全部文件", "文库分卷", "本地小说", "总集分卷") else listOf("全部", "网络小说", "文库小说", "本地小说", "本地总集")
     val statuses = listOf("全部") + readingStatuses
-    val sorts = listOf("最近阅读", "添加时间", "书名排序")
+    val sorts = listOf("最近阅读", "添加时间", "书名排序", "自定义排序")
     val characterActive = !localFiles && type == ShelfBookType.Web && characters.active
     val count = (if(type != ShelfBookType.All) 1 else 0) + (if(status != "全部") 1 else 0) + (if(characterActive) 1 else 0)
-    LaunchedEffect(active, visible) {
-        if(!active || !visible) { folderMenu = false; sortMenu = false; onExpanded(false); focus.clearFocus() }
+    val showControls = visible && !collapsed
+    LaunchedEffect(active, showControls) {
+        if(!active || !showControls) { folderMenu = false; sortMenu = false; onExpanded(false); focus.clearFocus() }
     }
-    if(visible) Column(modifier.fillMaxWidth().testTag("local-controls")) {
+    ShelfControlsPanel(visible, collapsed, modifier, "local-controls", onCollapsed = { searchExpanded = false }, footer = footer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("local-toolbar"), verticalAlignment = Alignment.CenterVertically) {
             BoxWithConstraints(Modifier.weight(1f)) {
                 val folderMenuWidth = maxWidth
@@ -62,17 +72,15 @@ import cc.novelia.app.ui.i18n.Text
                         overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
                     Icon(if(folderMenu) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
                 }
-                AppDropdownMenu(folderMenu, { folderMenu = false }, Modifier.width(folderMenuWidth).testTag("local-folder-menu")) {
-                    (listOf("全部") + folders).forEach { choice ->
-                        DropdownMenuItem(text = { Text(if(choice == "全部") "全部收藏夹" else choice) },
-                            onClick = { folderMenu = false; onFolder(choice) },
-                            trailingIcon = if(folder == choice) ({ Icon(Icons.Outlined.Check, null) }) else null)
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem({ Text("新建收藏夹") }, { folderMenu = false; onCreateFolder() }, leadingIcon = { Icon(Icons.Outlined.Add, null) })
-                    if(folder != "全部" && folder != "默认收藏") {
-                        DropdownMenuItem({ Text("重命名收藏夹") }, { folderMenu = false; onRenameFolder() })
-                        DropdownMenuItem({ Text("删除收藏夹") }, { folderMenu = false; onDeleteFolder() })
+                AppDropdownMenu(showControls && folderMenu, { folderMenu = false }, Modifier.width(folderMenuWidth).testTag("local-folder-menu")) {
+                    FavoriteFolderMenu(listOf(Folder("", "全部收藏夹")) + folders, folders.firstOrNull { it.title == folder }?.id ?: "",
+                        { id -> folderMenu = false; onFolder(folders.firstOrNull { it.id == id }?.title ?: "全部") },
+                        setOf("", DEFAULT_FOLDER_ID), folderOrder, "按创建顺序", onOrderFolders) {
+                        DropdownMenuItem({ Text("新建收藏夹") }, { folderMenu = false; onCreateFolder() }, leadingIcon = { Icon(Icons.Outlined.Add, null) })
+                        if(folder != "全部" && folder != "默认收藏") {
+                            DropdownMenuItem({ Text("重命名收藏夹") }, { folderMenu = false; onRenameFolder() })
+                            DropdownMenuItem({ Text("删除收藏夹") }, { folderMenu = false; onDeleteFolder() })
+                        }
                     }
                 }
             }
@@ -90,16 +98,18 @@ import cc.novelia.app.ui.i18n.Text
             Box {
                 AppTextButton(onClick = { sortMenu = true; focus.clearFocus() },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("local-sort-picker"), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text(sorts[sort.coerceIn(0, 2)], style = MaterialTheme.typography.labelMedium)
+                    Text(sorts.getOrElse(sort) { sorts.first() }, style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp))
                 }
-                AppDropdownMenu(sortMenu, { sortMenu = false }, Modifier.testTag("local-sort-menu")) {
+                AppDropdownMenu(showControls && sortMenu, { sortMenu = false }, Modifier.testTag("local-sort-menu")) {
                     sorts.forEachIndexed { index, label -> DropdownMenuItem({ Text(label) }, { sortMenu = false; onSort(index) },
                         trailingIcon = if(sort == index) ({ Icon(Icons.Outlined.Check, null) }) else null) }
                 }
             }
             if(grid != null) ShelfLayoutToggle(grid, onToggleLayout, "local")
         }
+        if(sort == CUSTOM_SHELF_SORT) Text("长按书籍后拖动调整顺序", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if(count > 0 || (!searchExpanded && query.isNotBlank())) FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("local-filter-summary"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if(type != ShelfBookType.All) ShelfFilterChip(labels[types.indexOf(type).coerceAtLeast(0)], "local-clear-type") { onType(ShelfBookType.All) }
@@ -108,7 +118,7 @@ import cc.novelia.app.ui.i18n.Text
             if(!searchExpanded && query.isNotBlank()) ShelfFilterChip("搜索：${query.trim()}", "local-clear-query") { onQuery("") }
         }
     }
-    if(expanded && visible && active) {
+    if(expanded && showControls && active) {
         var draftType by rememberSaveable { mutableStateOf(type) }
         var draftStatus by rememberSaveable { mutableStateOf(status) }
         var draftCharacters by rememberSaveable(stateSaver = CharacterCountFilterSaver) { mutableStateOf(characters) }
@@ -117,10 +127,10 @@ import cc.novelia.app.ui.i18n.Text
             onDismiss = { onExpanded(false) },
             onReset = { draftType = ShelfBookType.All; draftStatus = "全部"; draftCharacters = CharacterCountFilter(); validCharacters = true },
             onApply = { focus.clearFocus(); onType(draftType); onStatus(draftStatus); onCharacters(draftCharacters); onExpanded(false) }) {
-            ShelfFilterOptions("小说类型", labels, setOf(types.indexOf(draftType)), "local-novel-kind") { draftType = types[it] }
-            ShelfFilterOptions("阅读状态", statuses, setOf(statuses.indexOf(draftStatus)), "local-reading-status") { draftStatus = statuses[it] }
+            FilterOptions("小说类型", labels, setOf(types.indexOf(draftType)), "local-novel-kind") { draftType = types[it] }
+            FilterOptions("阅读状态", statuses, setOf(statuses.indexOf(draftStatus)), "local-reading-status") { draftStatus = statuses[it] }
             if(!localFiles && draftType == ShelfBookType.Web) {
-                ShelfCharacterFilter(draftCharacters, { draftCharacters = it }, { validCharacters = it })
+                CharacterCountFilterFields(draftCharacters, onValidity = { validCharacters = it }) { draftCharacters = it }
                 trailingContent()
             }
         }
@@ -129,6 +139,6 @@ import cc.novelia.app.ui.i18n.Text
 
 @Composable internal fun ShelfFilterChip(label: String, tag: String, onClear: () -> Unit) {
     InputChip(selected = true, onClick = onClear, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        trailingIcon = { Icon(Icons.Outlined.Close, "清除$label", Modifier.size(16.dp)) }, shape = MaterialTheme.shapes.small,
+        trailingIcon = { Icon(Icons.Outlined.Close, "清除$label", Modifier.size(16.dp)) }, shape = appControlShape(DefaultShapes.small),
         modifier = Modifier.heightIn(min = 48.dp).testTag(tag))
 }

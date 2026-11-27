@@ -17,8 +17,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cc.novelia.app.data.catalog.providers
 import cc.novelia.app.data.model.*
 import cc.novelia.app.data.network.CloudWebFilter
-import cc.novelia.app.ui.navigation.LocalRootSelectionMode
 import cc.novelia.app.ui.navigation.RootDestinationLayout
+import cc.novelia.app.ui.navigation.RootNavigationLayout
 import cc.novelia.app.ui.theme.AppInteractionMode
 import cc.novelia.app.ui.theme.NoveliaTheme
 import org.junit.Assert.*
@@ -38,6 +38,7 @@ class CloudShelfInteractionTest {
     private var query by mutableStateOf("")
     private var filter by mutableStateOf(CloudWebFilter())
     private var expanded by mutableStateOf(false)
+    private var toolsCollapsed by mutableStateOf(false)
     private var grid by mutableStateOf(false)
     private var local by mutableStateOf(false)
     private var created = false
@@ -46,13 +47,27 @@ class CloudShelfInteractionTest {
     private val books = List(20) { BookCard(BookRef("wenku", "cloud-preview-$it"), "云端收藏示例 ${it + 1}", authors = listOf("山川遥")) }
     private val folders = listOf(Folder("all", "全部收藏"), Folder("reading", "正在阅读的长名称收藏夹"))
 
-    private fun show(fontScale: Float = 1f, reduced: Boolean = true) {
+    @Test fun removalReviewSubmitsOnlyTheRemainingBooks() {
+        selected = listOf(books[0], books[10]).associateBy { it.ref.key }
+        var submitted = emptyList<BookCard>()
+        compose.setContent { MaterialTheme {
+            CloudSelectionDialog(selected, { selected = selected - it }, {}) { submitted = selected.values.toList() }
+        } }
+        compose.onNodeWithText("查看所选书目").performClick()
+        compose.onNodeWithContentDescription("取消选择《${books[0].title}》").performClick()
+        compose.onNodeWithText("取消 1 本云端收藏？").assertIsDisplayed()
+        compose.onNodeWithText("取消云端收藏").performClick()
+        compose.runOnIdle { assertEquals(listOf(books[10]), submitted) }
+        compose.onNodeWithContentDescription("取消选择《${books[10].title}》").performClick()
+        compose.onNodeWithText("取消云端收藏").assertIsNotEnabled()
+    }
+
+    private fun show(fontScale: Float = 1f, reduced: Boolean = true, gridStyle: ShelfGridStyle = ShelfGridStyle.Classic) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 AppInteractionMode(false, reduced) { NoveliaTheme("dark") {
-                    Surface(Modifier.fillMaxSize()) { RootDestinationLayout("shelf", {}) {
-                        val mode = LocalRootSelectionMode.current
-                        SideEffect { mode(managing) }
+                    Surface(Modifier.fillMaxSize()) { RootNavigationLayout("shelf", {}, hideBottomNavigation = managing) { _, _ ->
+                        RootDestinationLayout(hideBottomNavigation = managing) {
                         Column(Modifier.fillMaxSize()) {
                             Text("书架", Modifier.padding(20.dp), style = MaterialTheme.typography.headlineLarge)
                             PrimaryTabRow(2) { listOf("我的书架", "本地文件", "云端收藏").forEachIndexed { index, title -> Tab(index == 2, {}, text = { Text(title) }) } }
@@ -61,17 +76,17 @@ class CloudShelfInteractionTest {
                                 { nextKind, next -> kind = nextKind; filter = next; managing = false; selected = emptyMap() },
                                 query, { query = it }, { filter = filter.copy(query = query.trim()) }, { query = ""; filter = filter.copy(query = "") },
                                 expanded, { expanded = it }, "本页 10 本", 580.dp, true, !managing, Modifier.onSizeChanged { height = it.height },
-                                grid = grid, onToggleLayout = { grid = !grid }) { close ->
+                                grid = grid, onToggleLayout = { grid = !grid }, collapsed = toolsCollapsed) { close ->
                                 DropdownMenuItem({ Text("新建收藏夹") }, { close(); created = true })
                             }
                             val state = key(page) { rememberLazyListState() }
                             Box(Modifier.weight(1f)) {
-                                CloudShelfBooks(books.drop(page * 10).take(10), LibraryState(), "preview", state, page, 2, { page = it },
+                                CloudShelfBooks(books.drop(page * 10).take(10), LibraryState(shelfGridStyle = gridStyle), "preview", state, page, 2, { page = it },
                                     managing, { managing = it }, selected, { selected = it }, busy, 1, true, height, null,
                                     { opened++ }, { local = true }, { busy = true }, {}, grid = grid)
                             }
                         }
-                    } }
+                    } } }
                     if(local) CloudFavoriteLocalSheet(listOf("默认收藏", "周末阅读"), selected.size, { local = false }) {
                         savedFolder = it; local = false
                     }
@@ -91,7 +106,11 @@ class CloudShelfInteractionTest {
         compose.onNodeWithTag("cloud-search-toggle").performClick()
         compose.onNodeWithTag("cloud-search-field").performTextInput("森林")
         compose.onNodeWithTag("cloud-search-field").performImeAction()
-        compose.onNodeWithTag("cloud-search-toggle").performClick()
+        compose.runOnIdle { toolsCollapsed = true }
+        compose.onNodeWithTag("cloud-toolbar").assertDoesNotExist()
+        compose.onNodeWithTag("cloud-results-header").assertDoesNotExist()
+        compose.onNodeWithTag("cloud-search-field").assertDoesNotExist()
+        compose.runOnIdle { toolsCollapsed = false }
         compose.onNodeWithTag("cloud-clear-query").assertTextContains("搜索：森林")
         compose.onNodeWithTag("cloud-filter-toggle").performClick()
         compose.onNodeWithTag("cloud-source-toggle").assertDoesNotExist()
@@ -131,11 +150,16 @@ class CloudShelfInteractionTest {
     @Test fun longPressDragTapAndPageChangesKeepSelectionAndIconActionsWork() {
         show(reduced = false)
         val list = compose.onNodeWithTag("cloud-books")
+        val navigation = compose.onNodeWithTag("root-navigation")
+        val boundsBeforeSelection = navigation.getUnclippedBoundsInRoot()
+        val bottomNavigation = boundsBeforeSelection.right - boundsBeforeSelection.left >
+            boundsBeforeSelection.bottom - boundsBeforeSelection.top
         compose.onNodeWithContentDescription("取消云端收藏").assertDoesNotExist()
         val first = compose.onNodeWithTag("cloud-book-${books[0].ref.key}")
         first.performTouchInput { longClick() }
         compose.onNodeWithText("已选 1 本").assertIsDisplayed()
-        compose.onNodeWithContentDescription("发现", useUnmergedTree = true).assertDoesNotExist()
+        // 手机批量操作时隐藏底栏，宽屏继续显示侧栏。
+        if(bottomNavigation) navigation.assertIsNotDisplayed() else navigation.assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, opened) }
         compose.onNodeWithTag("cloud-book-${books[1].ref.key}").performClick()
         compose.runOnIdle { assertEquals(2, selected.size) }
@@ -144,6 +168,9 @@ class CloudShelfInteractionTest {
         list.performScrollToIndex(10)
         compose.onNodeWithContentDescription("第 2 页").performClick()
         compose.runOnIdle { assertEquals(1, page); assertEquals(2, selected.size) }
+        compose.onNodeWithText("已选 2 本").performClick()
+        compose.onNodeWithContentDescription("取消选择《${books[0].title}》").assertIsDisplayed()
+        compose.onNode(hasText("完成") and hasAnyAncestor(isDialog())).performClick()
         val next = compose.onNodeWithTag("cloud-book-${books[10].ref.key}")
         val bounds = list.fetchSemanticsNode().boundsInRoot
         val start = next.fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
@@ -170,7 +197,7 @@ class CloudShelfInteractionTest {
         compose.onNodeWithTag("cloud-selection-clear").performClick()
         compose.onNodeWithTag("cloud-selection-remove").assertIsNotEnabled()
         compose.onNodeWithTag("cloud-selection-done").performClick()
-        compose.onNodeWithContentDescription("发现", useUnmergedTree = true).assertIsDisplayed()
+        navigation.assertIsDisplayed()
     }
 
     @Test fun largeTextKeepsCloudFilterChoicesAndIconActionsReachable() {
@@ -187,7 +214,10 @@ class CloudShelfInteractionTest {
 
     @Test fun cloudGridUsesTheSameSelectionActionsAndSwitchesBackWithoutLosingTheBook() {
         grid = true
-        show(reduced = false)
+        show(reduced = false, gridStyle = ShelfGridStyle.FullCover)
+        val cover = compose.onNodeWithTag("shelf-grid-cover-${books[0].ref.key}", true).fetchSemanticsNode().boundsInRoot
+        val title = compose.onNodeWithText(books[0].title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(title.top >= cover.bottom)
         compose.onNodeWithTag("cloud-books-grid").performScrollToIndex(2)
         compose.onNodeWithTag("cloud-layout-toggle").performClick()
         compose.onNodeWithTag("cloud-book-${books[4].ref.key}").assertIsDisplayed()

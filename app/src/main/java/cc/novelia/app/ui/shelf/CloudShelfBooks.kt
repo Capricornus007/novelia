@@ -30,19 +30,23 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     managing: Boolean, onManaging: (Boolean) -> Unit, selection: Map<String, BookCard>, onSelection: (Map<String, BookCard>) -> Unit,
     busy: Boolean, progress: Int, active: Boolean, controlsHeight: Int, selectedBookKey: String?,
     onOpenBook: (BookRef) -> Unit, onLocal: () -> Unit, onRemove: () -> Unit, onRetry: () -> Unit,
-    /** 列表视图里点卡片非封面区域直接续读；网格视图整卡即封面，仍走详情。 */
+    /** 列表视图里点卡片非封面区域可直接续读。网格视图中点封面或书名都打开详情。 */
     onReadBook: ((BookRef, String) -> Unit)? = null,
     grid: Boolean = false,
     gridState: LazyListState? = null,
     metadata: @Composable (BookCard) -> BookCard = { it }, actions: @Composable (BookCard, () -> Boolean) -> Unit = { _, _ -> },
     onImportAll: ((Boolean) -> Unit)? = null, progressLabel: String? = null,
 ) {
+    var reviewing by remember(managing, active) { mutableStateOf(false) }
+    if(managing && active && reviewing) CloudSelectionDialog(selection, onUnselect = { onSelection(selection - it) },
+        onDismiss = { reviewing = false })
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = LocalDensity.current
     val keys = books.map { it.ref.key }
-    val columns = shelfGridColumns(maxWidth)
+    val columns = shelfGridColumns(maxWidth, local.shelfGridDensity)
+    val compactGridCards = compactShelfGridCards(maxWidth, columns)
     val gridRows = remember(books, columns) { books.chunked(columns) }
-    val layout = rememberShelfLayoutState(grid, keys, keys, columns, listState = listState, restoredGridState = gridState)
+    val layout = rememberShelfLayoutState(grid, keys, columns, listState = listState, restoredGridState = gridState)
     val gridHit = rememberShelfGridHitTest(layout.grid, gridRows.map { row -> row.map { it.ref.key } }, columns)
     val dragSelection = rememberShelfDragSelection(layout.current(grid), keys, selection.keys, managing, active && !busy,
         onBegin = { onManaging(true) }, onSelection = { chosen ->
@@ -57,7 +61,8 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             val allSelected = keys.isNotEmpty() && selection.keys.containsAll(keys)
             ShelfSelectionHeader(selection.size, !busy, if(dragSelection.dragging) with(density) { controlsHeight.toDp() } else 48.dp,
                 onSelectAll = { onSelection(if(allSelected) selection - keys.toSet() else selection + books.associateBy { it.ref.key }) },
-                onFinish = { onManaging(false); onSelection(emptyMap()) }, tagPrefix = "cloud", selectAllLabel = if(allSelected) "取消本页全选" else "全选本页")
+                onFinish = { onManaging(false); onSelection(emptyMap()) }, tagPrefix = "cloud", selectAllLabel = if(allSelected) "取消本页全选" else "全选本页",
+                onReview = { reviewing = true })
         }
         ShelfLayoutTransition(grid, Modifier.weight(1f)) { showGrid ->
         AppLazyColumn(state = layout.current(showGrid), modifier = Modifier.fillMaxSize(),
@@ -80,7 +85,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                                 onClick(l(if(managing) "切换选择" else "打开书籍")) { open(); true }
                                 if(active && !busy) onLongClick(l("选择${book.title}")) { dragSelection.selectOne(book.ref.key); true }
                             }, selecting = managing, selected = if(managing) book.ref.key in selection else book.ref.key == selectedBookKey, enabled = !busy,
-                            footer = if(!managing) ({ actions(displayed) { !dragSelection.dragging && !busy } }) else null)
+                            compact = compactGridCards, style = local.shelfGridStyle, footer = if(!managing) ({ actions(displayed) { !dragSelection.dragging && !busy } }) else null)
                     } }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }

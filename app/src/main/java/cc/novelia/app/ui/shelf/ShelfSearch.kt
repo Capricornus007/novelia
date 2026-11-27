@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.shelf
 
+import cc.novelia.app.ui.components.base.AppTextField
 import cc.novelia.app.ui.components.base.AppIconButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
@@ -41,7 +42,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     val focus = LocalFocusManager.current
     val submit = { focus.clearFocus(); onSubmit() }
     FilterPanelVisibility(expanded) {
-        OutlinedTextField(query, onQuery, enabled = enabled, label = { Text(label) }, singleLine = true,
+        AppTextField(query, onQuery, enabled = enabled, label = { Text(label) }, singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
             trailingIcon = {

@@ -3,8 +3,13 @@ package cc.novelia.app.data.documents
 import cc.novelia.app.data.model.LocalChapter
 import cc.novelia.app.data.model.LocalDocument
 import cc.novelia.app.data.model.LocalReadingContent
+import cc.novelia.app.data.model.displayChapterCount
 import cc.novelia.app.data.storage.appJson
 import cc.novelia.app.data.storage.hashName
+import cc.novelia.app.files.epub.EPUB_TITLE_VERSION
+import cc.novelia.app.files.epub.chapterIds
+import cc.novelia.app.files.epub.readEpubAuthors
+import cc.novelia.app.files.epub.readEpubDirectory
 import java.io.File
 import java.io.IOException
 import kotlinx.serialization.encodeToString
@@ -59,19 +64,47 @@ internal class DocumentStorage(
         return index
     }
 
-    /** 外置章节除校验哈希外还检查 ID 和标题，防止目录错配；旧格式直接使用内嵌正文。 */
+    /** 外置章节校验哈希和 ID；升级过的 EPUB 以目录中的标题为准。 */
     fun chapter(index: LocalDocument, chapterId: String): LocalChapter {
         val descriptor = index.chapters.firstOrNull { it.id == chapterId } ?: error("本地章节不存在")
-        val hash = index.chapterFiles[chapterId] ?: return descriptor
+        return chapter(index, descriptor)
+    }
+
+    fun displayChapterCount(index: LocalDocument, checkCancelled: () -> Unit): Int = index.displayChapterCount { descriptor ->
+        checkCancelled()
+        chapter(index, descriptor)
+    }
+
+    private fun chapter(index: LocalDocument, descriptor: LocalChapter): LocalChapter {
+        val hash = index.chapterFiles[descriptor.id] ?: return descriptor
         val text = read(chapterFile(index.id, hash))
         require(hashName(text) == hash) { "本地章节文件校验失败" }
-        return appJson.decodeFromString<LocalChapter>(text).also {
-            require(it.id == chapterId && it.title == descriptor.title) { "本地章节文件与目录不一致" }
-        }
+        val chapter = appJson.decodeFromString<LocalChapter>(text)
+        val indexHasEpubTitles = index.format == "epub" && index.epubTitleVersion > 0
+        require(chapter.id == descriptor.id && (indexHasEpubTitles || chapter.title == descriptor.title)) { "本地章节文件与目录不一致" }
+        return if (indexHasEpubTitles && chapter.title != descriptor.title) chapter.copy(title = descriptor.title) else chapter
+    }
+
+    /** 从原件恢复整本目录，只提交轻量索引，保留正文文件和所有定位标识。 */
+    fun recoverEpubTitles(index: LocalDocument, source: File): LocalDocument {
+        if (index.format != "epub" || index.epubTitleVersion >= EPUB_TITLE_VERSION || index.chapterFiles.isEmpty() || !source.isFile) return index
+        val directory = readEpubDirectory(source, index.chapterFiles.keys)
+        if (directory.titles.keys != index.chapterFiles.keys) return index
+        val next = index.copy(chapters = index.chapters.map { it.copy(title = directory.titles.getValue(it.id)) },
+            epubTitleVersion = EPUB_TITLE_VERSION, epubNavigationIds = directory.navigation.chapterIds(), epubNavigation = directory.navigation)
+        write(manifest(index.id), appJson.encodeToString(next))
+        return next
     }
 
     fun full(index: LocalDocument, checkCancelled: () -> Unit = {}): LocalDocument = index.copy(
         chapters = index.chapters.map { checkCancelled(); chapter(index, it.id) }, chapterFiles = emptyMap())
+
+    fun recoverEpubAuthors(index: LocalDocument, source: File, checkCancelled: () -> Unit): LocalDocument {
+        val next = index.copy(authors = readEpubAuthors(source, checkCancelled))
+        checkCancelled()
+        write(manifest(index.id), appJson.encodeToString(next))
+        return next
+    }
 
     /** 只升级当前章；先提交新正文，再原子替换目录，失败时仍可读取旧章。 */
     fun replaceChapter(index: LocalDocument, chapter: LocalChapter): LocalDocument {

@@ -2,6 +2,7 @@
 
 package cc.novelia.app.ui.account
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import cc.novelia.app.ui.theme.wallpaperCardColor
 
 import cc.novelia.app.data.community.ForumRules
@@ -50,6 +51,7 @@ import cc.novelia.app.ui.feedback.StickerCompanion
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.LocalEInkMode
+import cc.novelia.app.ui.theme.isMonochromeTheme
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.i18n.Text
 
@@ -125,7 +127,7 @@ import cc.novelia.app.ui.i18n.Text
             .heightIn(min = 48.dp).testTag("account-permissions-toggle")
             .localizedSemantics { l -> stateDescription = l(if(expanded) "已展开" else "已收起") },
             colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            shape = appRoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+            shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
             Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("账号权限", Modifier.weight(1f))
@@ -156,7 +158,8 @@ import cc.novelia.app.ui.i18n.Text
                 exit = if(reduced) ExitTransition.None else fadeOut(tween(AppMotion.Exit)) +
                     scaleOut(tween(AppMotion.Page), targetScale = .96f, transformOrigin = TransformOrigin(0f, 0f))) {
                 Surface(shape = appRoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 4.dp, shadowElevation = if(LocalEInkMode.current) 0.dp else 8.dp, border = profileCardBorder(),
+                    tonalElevation = 4.dp, shadowElevation = if(LocalEInkMode.current || isMonochromeTheme()) 0.dp else 8.dp,
+                    border = profileCardBorder(),
                     modifier = Modifier.width(minOf(336.dp, (configuration.screenWidthDp.dp - 24.dp).coerceAtLeast(1.dp)))
                         .heightIn(max = (configuration.screenHeightDp.dp - 32.dp).coerceAtLeast(1.dp))
                         .testTag("account-permissions-panel").localizedSemantics { l -> paneTitle = l("账号权限") }) {

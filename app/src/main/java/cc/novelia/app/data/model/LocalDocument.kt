@@ -2,14 +2,24 @@ package cc.novelia.app.data.model
 
 import kotlinx.serialization.Serializable
 
+internal const val UNAVAILABLE_EPUB_CHAPTER_TEXT = "此章节使用当前阅读器无法打开的资源，且没有可读取的替代内容。"
+
 /** 保留 EPUB 的原始段落下标；一个 p 内的 br 可以对应多段。 */
 @Serializable data class LocalBilingualGroup(val original: List<Int>, val translations: List<List<Int>>)
+
+@Serializable data class EpubLinkTarget(val chapterId: String, val fragment: String? = null)
+
+/** 按原书顺序保存的目录项；没有跳转目标的条目是分组标题。 */
+@Serializable data class EpubNavigationEntry(val title: String, val target: EpubLinkTarget?, val depth: Int)
 
 @Serializable data class LocalReadingContent(
     val groups: List<LocalBilingualGroup> = emptyList(),
     val secondary: List<Int> = emptyList(),
     val inline: Map<Int, List<InlineContent>> = emptyMap(),
     val notes: Map<String, String> = emptyMap(),
+    val links: Map<String, EpubLinkTarget> = emptyMap(),
+    val anchors: Map<String, Int> = emptyMap(),
+    val imageDescriptions: Map<Int, String> = emptyMap(),
 )
 
 @Serializable data class LocalChapter(val id: String, val title: String, val paragraphs: List<String>,
@@ -31,4 +41,109 @@ fun LocalChapter.toReaderChapter(novelTitle: String? = null, prevId: String? = n
     /** 以正文哈希寻址的章节文件索引；可移植格式和旧版完整文档中为空。 */
     val chapterFiles: Map<String, String> = emptyMap(),
     /** 下载请求的内容模式，用于结合 EPUB 原文标记识别对照段落。 */
-    val downloadMode: String? = null)
+    val downloadMode: String? = null,
+    /** EPUB 目录标题独立升级，可覆盖章节正文文件中的旧标题。 */
+    val epubTitleVersion: Int = 0,
+    /** 旧索引只记录有目录标题的章节 ID。 */
+    val epubNavigationIds: List<String> = emptyList(),
+    val epubNavigation: List<EpubNavigationEntry> = emptyList(),
+    /** null 表示旧索引尚未读取作者元数据。 */
+    val authors: List<String>? = null)
+
+internal fun LocalDocument.readingOrderToc(): List<TocItem> = chapters.mapIndexed { index, chapter ->
+    TocItem(chapter.title.ifBlank { "第 ${index + 1} 节" }, chapterId = chapter.id)
+}
+
+internal fun LocalDocument.navigationToc(readingOrder: List<TocItem> = readingOrderToc()): List<TocItem> {
+    if (epubNavigation.isEmpty() && epubNavigationIds.isEmpty()) return readingOrder
+    val byId = readingOrder.associateBy { it.chapterId }
+    if (epubNavigation.isNotEmpty()) {
+        val entries = epubNavigation.mapNotNull { entry ->
+            val target = entry.target
+            if (target == null || target.chapterId in byId) {
+                TocItem(entry.title, chapterId = target?.chapterId, depth = entry.depth, epubFragment = target?.let { it.fragment.orEmpty() })
+            } else null
+        }
+        if (entries.any { it.chapterId != null }) return entries
+    }
+    if (epubNavigationIds.isEmpty()) return readingOrder
+    return epubNavigationIds.mapNotNull(byId::get).ifEmpty { readingOrder }
+}
+
+/** 有原书目录时按独立正文 ID 计数，纯插图页即使列在目录中也不会增加章数。 */
+internal fun LocalDocument.displayChapterCount(readChapter: (LocalChapter) -> LocalChapter = { it }): Int {
+    if(format != "epub") return chapters.size
+    val listed = navigationToc().mapNotNullTo(hashSetOf()) { it.chapterId }
+    return chapters.count { descriptor ->
+        if(descriptor.id !in listed) return@count false
+        val chapter = readChapter(descriptor)
+        val paragraphs = chapter.paragraphs
+        if(paragraphs.singleOrNull() == UNAVAILABLE_EPUB_CHAPTER_TEXT) return@count false
+        val first = paragraphs.indexOfFirst(String::isNotBlank)
+        val hasImage = paragraphs.any(::localImageParagraph)
+        paragraphs.indices.any { index ->
+            val text = paragraphs[index]
+            text.isNotBlank() && !localImageParagraph(text) &&
+                !(hasImage && index == first && text.trim() == chapter.title.trim())
+        }
+    }
+}
+
+private fun localImageParagraph(text: String): Boolean =
+    text.startsWith("novelia-image:") || text.startsWith("<图片>")
+
+internal fun localDocumentSubtitle(format: String, chapterCount: Int?): String =
+    format.uppercase() + (chapterCount?.let { " · $it 章" } ?: "")
+
+/** 倒序只反转同级条目，分组标题仍在子项之前。 */
+internal fun List<IndexedValue<TocItem>>.reverseTocSiblings(): List<IndexedValue<TocItem>> {
+    if (none { it.value.depth > 0 }) return asReversed()
+    val children = mutableMapOf<Int, MutableList<IndexedValue<TocItem>>>()
+    val ancestors = ArrayDeque<IndexedValue<TocItem>>()
+    for (item in this) {
+        while (ancestors.lastOrNull()?.value?.depth?.let { it >= item.value.depth } == true) ancestors.removeLast()
+        children.getOrPut(ancestors.lastOrNull()?.index ?: -1) { mutableListOf() }.add(item)
+        ancestors.addLast(item)
+    }
+    return buildList {
+        val pending = ArrayDeque(children[-1].orEmpty())
+        while (pending.isNotEmpty()) {
+            val item = pending.removeLast()
+            add(item)
+            pending.addAll(children[item.index].orEmpty())
+        }
+    }
+}
+
+internal fun LocalDocument.navigationWithUnlisted(readingOrder: List<TocItem>, navigation: List<TocItem>): List<TocItem> {
+    if (epubNavigation.isEmpty() || readingOrder === navigation) return readingOrder
+    val lastListedIndex = navigation.withIndex().filter { it.value.chapterId != null }.associate { it.value.chapterId to it.index }
+    val unlistedByPrecedingEntry = mutableMapOf<Int, MutableList<TocItem>>()
+    var preceding = -1
+    for (item in readingOrder) {
+        val index = lastListedIndex[item.chapterId]
+        if (index != null) preceding = index
+        else unlistedByPrecedingEntry.getOrPut(preceding) { mutableListOf() }.add(item)
+    }
+    if (unlistedByPrecedingEntry.isEmpty()) return navigation
+    return buildList {
+        addAll(unlistedByPrecedingEntry[-1].orEmpty())
+        navigation.forEachIndexed { index, item ->
+            add(item)
+            unlistedByPrecedingEntry[index]?.forEach { add(it.copy(depth = item.depth)) }
+        }
+    }
+}
+
+/** 正在阅读没有单列目录项的正文时，定位到前一个正式章节。 */
+internal fun navigationChapterId(readingOrder: List<TocItem>, navigation: List<TocItem>, current: String?): String? {
+    if (current == null || readingOrder === navigation) return current
+    val listedIds = navigation.mapNotNullTo(hashSetOf()) { it.chapterId }
+    var previous: String? = null
+    for (item in readingOrder) {
+        val id = item.chapterId ?: continue
+        if (id in listedIds) previous = id
+        if (id == current) return previous
+    }
+    return null
+}

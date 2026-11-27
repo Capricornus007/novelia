@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package cc.novelia.app.ui.components.base
 
+import cc.novelia.app.ui.theme.DefaultShapes
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.foundation.text.KeyboardActions
@@ -74,7 +75,7 @@ internal fun paginationItems(page: Int, count: Int): List<Int?> {
                             selected = active
                             contentDescription = l("第 ${item + 1} 页")
                         },
-                        shape = MaterialTheme.shapes.small,
+                        shape = DefaultShapes.small,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         colors = ButtonDefaults.textButtonColors(
                             containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
@@ -109,7 +110,7 @@ internal fun paginationItems(page: Int, count: Int): List<Int?> {
         FilterPanelVisibility(expanded) {
             Row(Modifier.widthIn(max = 320.dp).testTag("page-jump-input"), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = input, onValueChange = { input = it },
+                AppTextField(value = input, onValueChange = { input = it },
                     modifier = Modifier.weight(1f), singleLine = true, label = { Text("跳转页码") },
                     placeholder = { Text("1–$total") }, isError = invalid,
                     supportingText = if (invalid) ({ Text("请输入 1–$total 的页码") }) else null,

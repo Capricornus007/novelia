@@ -24,19 +24,22 @@ internal object WebDavSchema {
         "indent", "indentSize", "theme", "secondaryAlpha", "underline", "speechRate", "speechMinutes", "traditional", "speechLanguage",
         "toolbarTransparency", "paragraphSpacing", "showScrollPageButtons", "pullToNextChapter", "showProgressBar", "showReadingStatusBar", "speechContinueChapters", "customColors",
         "horizontalMargin", "verticalMargin", "autoReadSpeed", "autoReadIntervalSeconds", "textReplacements", "textReplacementsEnabled", "readingStatusItems",
-        "showEpubRuby", "epubFootnotePopup", "showEpubStyles", "rowShowPartialLines", "letterSpacing", "nightPreset", "typographyDp")
+        "showEpubRuby", "epubFootnotePopup", "showEpubStyles", "rowShowPartialLines", "letterSpacing", "nightPreset", "typographyDp",
+        "showTopReadingStatusBar", "topReadingStatusItems")
+    val optionalReaderFields = setOf("customColors", "showReadingStatusBar", "horizontalMargin", "verticalMargin", "autoReadSpeed", "autoReadIntervalSeconds", "textReplacements", "textReplacementsEnabled", "readingStatusItems", "showEpubRuby", "epubFootnotePopup", "showEpubStyles", "indentSize", "rowShowPartialLines", "letterSpacing", "nightPreset", "typographyDp", "pullToNextChapter", "showTopReadingStatusBar", "topReadingStatusItems")
     // fontFamily/customFont 依赖本机字体文件，两种同步模式均保留接收端的字体选择。
     val deviceReaderFields = setOf("keepScreenOn", "volumeKeys", "paged", "eInkMode", "monochrome", "scrollPageTurn",
         "horizontalPageTurn", "brightness", "paginationMode", "showPageButtons", "beforeEInk", "eInkPreferences", "prefetchChapters",
         "prefetchWifiOnly", "speechNetworkContinuation", "showEInkScreenButtons", "hideStatusBar", "tapPageTurn", "tapZoneMap", "showWideToc", "orientation",
-        "nightReading", "brightnessPreferences", "nightBrightness", "horizontalDualPage")
+        "nightReading", "brightnessPreferences", "nightBrightness", "horizontalDualPage", "tapPageTurnFeedback",
+        "horizontalRightToLeft", "rowRightToLeft")
     val readerModeFields = (portableReaderFields + deviceReaderFields) - setOf("eInkMode", "beforeEInk", "eInkPreferences")
     val devicePreferenceFields = deviceReaderFields + "activeModeSettings"
     // CE：介面語言是 fork 專有欄位，需隨主題一起同步，否則換裝置會回退成簡體。
     val portableGlobalFields = setOf("theme", "interfaceLanguage", "reducedMotion", "historyPaused", "hideNovelComments",
         "hideUnavailableComments", "hideLocalFavorites", "hideCloudFavorites",
-        "autoCollapseCloudFilters", "autoSaveCloudFavoritesLocally", "clipboardLinkHints", "keywordLimit")
-    val optionalGlobalFields = setOf("hideUnavailableComments", "hideLocalFavorites", "hideCloudFavorites")
+        "autoCollapseCloudFilters", "autoSaveCloudFavoritesLocally", "autoSaveLocalFavoritesToCloud", "clipboardLinkHints", "keywordLimit")
+    val optionalGlobalFields = setOf("hideUnavailableComments", "hideLocalFavorites", "hideCloudFavorites", "autoSaveLocalFavoritesToCloud")
     val portableBookFields = setOf("ref", "title", "originalTitle", "cover", "subtitle", "tags", "translated", "total",
         "updateAt", "translations", "volumeIds", "authors", "novelType", "attentions", "totalCharacters")
     val positionFields = setOf("chapterId", "sourceParagraph", "textOffset", "title", "updatedAt", "anchorSource", "chapterIndex",
@@ -46,7 +49,7 @@ internal object WebDavSchema {
 
     fun isNetworkKey(key: String): Boolean {
         val ref = BookRef.fromKey(key)
-        return !ref.isLocal && ref.provider.isNotBlank() && ref.provider.matches(Regex("[A-Za-z0-9_-]{1,80}")) &&
+        return ref.isOnline && ref.provider.isNotBlank() && ref.provider.matches(Regex("[A-Za-z0-9_-]{1,80}")) &&
             ref.id.isNotBlank() && ref.id.length <= 500 && ref.id.none(Char::isISOControl) && !ref.id.contains('/')
     }
 

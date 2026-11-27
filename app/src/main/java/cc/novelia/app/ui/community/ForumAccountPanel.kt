@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.community
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import cc.novelia.app.ui.components.base.AppBadge
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.AppFilledTonalButton
@@ -9,6 +10,7 @@ import cc.novelia.app.ui.components.base.AppScrollColumn
 import cc.novelia.app.ui.components.base.AppDropdownMenu
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.appReducedMotion
+import cc.novelia.app.ui.theme.monochromeBorder
 import androidx.compose.animation.*
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
@@ -72,8 +74,9 @@ internal enum class ForumAccountAction { LOGIN, POSTS, FAVORITES, BLACKLIST, STR
                 AnimatedVisibility(visibility,
                     enter = if(reduced) EnterTransition.None else fadeIn(tween(AppMotion.Quick)) + scaleIn(tween(AppMotion.Standard), initialScale = .92f, transformOrigin = TransformOrigin(1f, 0f)),
                     exit = if(reduced) ExitTransition.None else fadeOut(tween(AppMotion.Exit)) + scaleOut(tween(AppMotion.Page), targetScale = .96f, transformOrigin = TransformOrigin(1f, 0f))) {
+                    val border = monochromeBorder()
                     Surface(shape = appRoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 4.dp, shadowElevation = 8.dp,
+                        tonalElevation = 4.dp, shadowElevation = if(border != null) 0.dp else 8.dp, border = border,
                         modifier = Modifier.width(minOf(336.dp, (configuration.screenWidthDp.dp - 24.dp).coerceAtLeast(1.dp)))
                             .heightIn(max = (configuration.screenHeightDp.dp - 32.dp).coerceAtLeast(1.dp)).testTag("forum-account-panel")) {
                         AppScrollColumn(contentModifier = Modifier.padding(vertical = 12.dp)) {
@@ -105,7 +108,7 @@ internal enum class ForumAccountAction { LOGIN, POSTS, FAVORITES, BLACKLIST, STR
 }
 
 @Composable private fun ForumPanelItem(label: String, icon: ImageVector, enabled: Boolean, destructive: Boolean = false, unread: Boolean = false, onClick: () -> Unit) {
-    AppTextButton(onClick = onClick, enabled = enabled, shape = appRoundedCornerShape(12.dp),
+    AppTextButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.textButtonColors(contentColor = if(destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 52.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
         Icon(icon, null, Modifier.size(22.dp)); Spacer(Modifier.width(16.dp))

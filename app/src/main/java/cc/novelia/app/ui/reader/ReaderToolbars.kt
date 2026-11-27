@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package cc.novelia.app.ui.reader
 
+import cc.novelia.app.ui.components.base.AppTextField
+import cc.novelia.app.ui.components.base.appTextFieldColors
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.AppOutlinedButton
 import cc.novelia.app.ui.components.base.AppIconButton
@@ -39,6 +41,8 @@ import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.i18n.Text
+import cc.novelia.app.ui.theme.isMonochromeTheme
+import cc.novelia.app.ui.theme.monochromeDivider
 
 
 internal data class ReaderTopToolbarState(
@@ -68,8 +72,9 @@ internal data class ReaderChapterSearchState(
     onSpeech: () -> Unit, onAutoRead: () -> Unit, onReturnToReading: () -> Unit,
     onQueryChange: (String) -> Unit, onFind: (Int) -> Unit, onBookSearch: () -> Unit,
 ) {
+    val monochrome = isMonochromeTheme()
     ReaderOverlayVisibility(menu, modifier, enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(AppMotion.Quick)) + slideInVertically(tween(AppMotion.Standard)) { -it }, exit = if(reducedMotion) ExitTransition.None else fadeOut(tween(AppMotion.Exit)) + slideOutVertically(tween(AppMotion.Release)) { -it }) {
-        Surface(Modifier.testTag("reader-top-toolbar"), color = toolbarBackground, contentColor = foreground) {
+        Surface(Modifier.monochromeDivider(color = foreground).testTag("reader-top-toolbar"), color = toolbarBackground, contentColor = foreground) {
         // 此高度仅用于把搜索结果放在浮层下方。
         Column(Modifier.onSizeChanged { onHeightChanged(it.height) }) {
             TopAppBar(title = { Text(state.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) }, navigationIcon = {
@@ -94,10 +99,17 @@ internal data class ReaderChapterSearchState(
             ) {
                 Column {
                 Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(search.query, onQueryChange, label = { Text("搜索本章段落") }, singleLine = true, modifier = Modifier.weight(1f), enabled = search.visible,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = foreground, unfocusedTextColor = foreground,
-                            focusedBorderColor = foreground, unfocusedBorderColor = foreground.copy(alpha = .5f),
-                            focusedLabelColor = foreground, unfocusedLabelColor = foreground.copy(alpha = .7f), cursorColor = foreground))
+                    AppTextField(search.query, onQueryChange, label = { Text("搜索本章段落") }, singleLine = true, modifier = Modifier.weight(1f), enabled = search.visible,
+                        colors = appTextFieldColors().copy(
+                            focusedTextColor = foreground, unfocusedTextColor = foreground,
+                            focusedContainerColor = foreground.copy(alpha = .14f),
+                            unfocusedContainerColor = foreground.copy(alpha = .07f),
+                            focusedIndicatorColor = if (monochrome) foreground else Color.Transparent,
+                            unfocusedIndicatorColor = if (monochrome) foreground else Color.Transparent,
+                            focusedLabelColor = foreground,
+                            unfocusedLabelColor = foreground.copy(alpha = if (monochrome) 1f else .78f),
+                            cursorColor = foreground,
+                        ))
                     AppTextButton(onClick = { onFind(1) }, enabled = search.visible && search.query.isNotBlank() && !search.finding,
                         colors = ButtonDefaults.textButtonColors(contentColor = foreground, disabledContentColor = foreground.copy(alpha = .38f))) { Text(if(search.finding) "查找中" else "查找") }
                 }
@@ -123,43 +135,46 @@ internal data class ReaderBottomToolbarState(
     val nextIsVolume: Boolean,
     val bookmarkEnabled: Boolean,
     val bookmarked: Boolean,
-    val progress: Float,
-    val pageReady: Boolean,
-    val pageCount: Int,
-    val pageIndex: Int,
-    val chapterTitle: String,
+    val reading: ReaderBarState,
     val wide: Boolean,
     val cached: Boolean,
-    val visiblePageCount: Int = 1,
 )
 
 @Composable internal fun ReaderBottomToolbar(
     state: ReaderBottomToolbarState, settings: ReaderSettings, menu: Boolean, reducedMotion: Boolean,
-    toolbarBackground: Color, foreground: Color, readingStatusBarHeight: androidx.compose.ui.unit.Dp, statusColumns: Int,
+    toolbarBackground: Color, foreground: Color, readingStatusBarHeight: androidx.compose.ui.unit.Dp, statusColumns: Int, devices: ReaderBarDevices,
     modifier: Modifier, onHeightChanged: (Int) -> Unit,
     onPage: (Int) -> Unit, onSeek: (Float) -> Unit, onSeekFocusChanged: (Boolean) -> Unit,
     onPreviousChapter: () -> Unit, onNextChapter: () -> Unit, onToc: () -> Unit,
     onBookmark: () -> Unit, onPreferences: () -> Unit,
     speechControls: (@Composable () -> Unit)? = null, onSpeechHeightChanged: (Int) -> Unit = {},
     onChapterTitle: () -> Unit = {},
-    onPageButtonsHeightChanged: (Int) -> Unit = {},
+    onPageButtonsHeightChanged: (Int) -> Unit = {}, onUndoSeek: (() -> Unit)? = null,
 ) {
     Column(modifier.testTag("reader-bottom-toolbar").onSizeChanged { onHeightChanged(it.height) }) {
         val persistentControls = speechControls != null || settings.showPageButtons || settings.visibleReadingStatusItems.isNotEmpty()
         Box(Modifier.fillMaxWidth().onSizeChanged { onSpeechHeightChanged(it.height) }) { speechControls?.invoke() }
         if(settings.showPageButtons) Row(Modifier.fillMaxWidth().testTag("reader-page-buttons")
             .onSizeChanged { onPageButtonsHeightChanged(it.height) }
-            .background(toolbarBackground).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            AppOutlinedButton(onClick = { onPage(-1) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground, disabledContentColor = foreground.copy(alpha = .38f)), enabled = state.previousPageEnabled) { Text(if(settings.staticPagination) "上一页" else "上一屏") }
-            AppOutlinedButton(onClick = { onPage(1) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground, disabledContentColor = foreground.copy(alpha = .38f)), enabled = state.nextPageEnabled) { Text(if(settings.staticPagination) "下一页" else "下一屏") }
+            .background(toolbarBackground).monochromeDivider(atTop = true, color = foreground).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            val directions = if(settings.rightToLeftPageTurn) 1 downTo -1 step 2 else -1..1 step 2
+            val unit = if(settings.staticPagination) "页" else "屏"
+            for(direction in directions) {
+                val previous = direction < 0
+                AppOutlinedButton(onClick = { onPage(direction) },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground, disabledContentColor = foreground.copy(alpha = .38f)),
+                    enabled = if(previous) state.previousPageEnabled else state.nextPageEnabled) {
+                    Text(if(previous) "上一$unit" else "下一$unit")
+                }
+            }
         }
         ReaderOverlayVisibility(menu, Modifier, enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(AppMotion.Quick)) + slideInVertically(tween(AppMotion.Standard)) { it }, exit = if(reducedMotion) ExitTransition.None else fadeOut(tween(AppMotion.Exit)) + slideOutVertically(tween(AppMotion.Release)) { it }) {
-            Surface(color = toolbarBackground, contentColor = foreground) {
+            Surface(Modifier.monochromeDivider(atTop = true, color = foreground), color = toolbarBackground, contentColor = foreground) {
                 Column(if(persistentControls) Modifier else Modifier.navigationBarsPadding()) {
-                    if(settings.showProgressBar) ReaderSeekBar(state.progress,
-                        pageCount = if(settings.staticPagination && state.pageReady) state.pageCount else null,
+                    if(settings.showProgressBar) ReaderSeekBar(state.reading.progress,
+                        pageCount = if(settings.staticPagination && state.reading.pageReady) state.reading.pageCount else null,
                         enabled = state.seekEnabled,
-                        foreground = foreground, onSeek = onSeek, modifier = Modifier.padding(top = 8.dp).onFocusChanged { onSeekFocusChanged(it.hasFocus) })
+                        foreground = foreground, onSeek = onSeek, onUndoSeek = onUndoSeek, modifier = Modifier.padding(top = 8.dp).onFocusChanged { onSeekFocusChanged(it.hasFocus) })
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         AppIconButton(onClick = onPreviousChapter, enabled = state.previousChapterEnabled) { Icon(Icons.Outlined.SkipPrevious, "上一章") }
                         AppTextButton(onClick = onToc, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Icon(Icons.Outlined.FormatListBulleted, null, Modifier.size(18.dp)); Text(if(state.wide && settings.showWideToc) " 收起目录" else " 目录") }
@@ -174,10 +189,10 @@ internal data class ReaderBottomToolbarState(
                 }
             }
         }
-        if(settings.visibleReadingStatusItems.isNotEmpty()) ReaderReadingStatusBar(state, settings, statusColumns, foreground,
+        if(settings.visibleReadingStatusItems.isNotEmpty()) ReaderReadingStatusBar(state.reading, settings, statusColumns, foreground,
             Modifier.fillMaxWidth().background(toolbarBackground)
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal))
-                .height(readingStatusBarHeight), onChapterTitle = onChapterTitle)
+                .height(readingStatusBarHeight), devices = devices, onChapterTitle = onChapterTitle)
         if(persistentControls) Spacer(Modifier.fillMaxWidth().background(toolbarBackground).navigationBarsPadding())
     }
 }

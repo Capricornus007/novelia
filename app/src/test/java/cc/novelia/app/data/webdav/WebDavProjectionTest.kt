@@ -2,6 +2,7 @@ package cc.novelia.app.data.webdav
 
 import cc.novelia.app.data.catalog.KeywordEntry
 import cc.novelia.app.data.catalog.KeywordLibrary
+import cc.novelia.app.data.library.withReadingPosition
 import cc.novelia.app.data.model.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -10,6 +11,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebDavProjectionTest {
+    @Test fun singleBookProgressProducesTheSameReplicaAsFullTracking() {
+        val other = BookRef("syosetu", "n2")
+        val old = Position("old", updatedAt = 1)
+        val initial = LibraryState(positions = listOf(web, other, local).associate { it.key to old },
+            readingHistory = mapOf(other.key to ReadingHistoryEntry(other.key, "他书", "old", "旧章", 1)),
+            bookSettings = mapOf(web.key to ReaderSettings(traditional = true)))
+        val domains = setOf(SyncDomain.PROGRESS, SyncDomain.HISTORY)
+        for(tracked in listOf(emptySet(), setOf(SyncDomain.PROGRESS), setOf(SyncDomain.HISTORY), domains)) {
+            val replica = initial.syncReplica.track(emptyMap(), WebDavProjection.library(initial, tracked), tracked)
+            for(migrated in listOf(false, true)) for(paused in listOf(false, true)) for(ref in listOf(web, local)) {
+                val before = initial.copy(syncReplica = replica, historyMigrated = migrated, historyPaused = paused)
+                val after = before.withReadingPosition(ref, Position("next", updatedAt = 2), "新进度")
+                val affected = WebDavProjection.affectedLibraryDomains(before, after)
+                val expected = replica.track(WebDavProjection.library(before, affected), WebDavProjection.library(after, affected), affected)
+                assertEquals(expected, WebDavProjection.trackLibrary(before, after, affected, false, ref.key))
+            }
+        }
+    }
+
+    @Test fun localFavoriteCloudCopyPreferenceIsOptionalInOlderDocuments() {
+        val original = LibraryState()
+        val enabled = original.copy(autoSaveLocalFavoritesToCloud = true)
+        assertEquals(setOf(SyncDomain.SETTINGS), WebDavProjection.affectedLibraryDomains(original, enabled))
+        val docs = documents(enabled)
+        val settings = docs.getValue(SyncDomain.SETTINGS)
+        WebDavProjection.validateRecords(settings)
+        assertTrue(WebDavProjection.applyLibrary(original, docs, setOf(SyncDomain.SETTINGS)).autoSaveLocalFavoritesToCloud)
+        val legacy = settings.copy(records = settings.records.mapValues { (_, record) -> record.copy(fields = record.fields - "autoSaveLocalFavoritesToCloud") })
+        WebDavProjection.validateRecords(legacy)
+        assertTrue(WebDavProjection.applyLibrary(enabled, mapOf(SyncDomain.SETTINGS to legacy), setOf(SyncDomain.SETTINGS)).autoSaveLocalFavoritesToCloud)
+    }
+
     @Test fun chapterPullSyncsAndLegacyRecordsKeepTheLocalChoice() {
         val remote = LibraryState(reader = ReaderSettings(pullToNextChapter = false),
             bookSettings = mapOf(web.key to ReaderSettings(pullToNextChapter = true)))
@@ -68,29 +101,57 @@ class WebDavProjectionTest {
         assertEquals(JsonPrimitive("row"), group["paginationMode"])
     }
     @Test fun statusItemOrderSyncsAndOldRecordsKeepCurrentChoices() {
-        val custom = ReaderSettings(readingStatusItems = listOf("battery", "time"))
+        val custom = ReaderSettings(readingStatusItems = listOf("battery", "book"), showTopReadingStatusBar = true, topReadingStatusItems = listOf("chapter", "time"))
         val docs = documents(LibraryState(reader = custom, bookSettings = mapOf(web.key to custom)))
         val settings = docs.getValue(SyncDomain.SETTINGS)
         WebDavProjection.validateRecords(settings)
-        val local = LibraryState(reader = ReaderSettings(readingStatusItems = listOf("chapter")))
+        val local = LibraryState(reader = ReaderSettings(readingStatusItems = listOf("chapter"), topReadingStatusItems = listOf("battery")))
         val restored = WebDavProjection.applyLibrary(local, docs, setOf(SyncDomain.SETTINGS))
         assertEquals(custom.readingStatusItems, restored.reader.readingStatusItems)
         assertEquals(custom.readingStatusItems, restored.bookSettings.getValue(web.key).readingStatusItems)
-        val legacy = settings.copy(records = settings.records.mapValues { (_, record) -> record.copy(fields = record.fields - "readingStatusItems") })
+        assertTrue(restored.reader.showTopReadingStatusBar)
+        assertEquals(custom.topReadingStatusItems, restored.bookSettings.getValue(web.key).topReadingStatusItems)
+        val legacy = settings.copy(records = settings.records.mapValues { (_, record) -> record.copy(fields = record.fields - setOf("readingStatusItems", "showTopReadingStatusBar", "topReadingStatusItems")) })
         WebDavProjection.validateRecords(legacy)
-        assertEquals(local.reader.readingStatusItems, WebDavProjection.applyLibrary(local, mapOf(SyncDomain.SETTINGS to legacy), setOf(SyncDomain.SETTINGS)).reader.readingStatusItems)
+        val retained = WebDavProjection.applyLibrary(local, mapOf(SyncDomain.SETTINGS to legacy), setOf(SyncDomain.SETTINGS)).reader
+        assertEquals(local.reader.readingStatusItems, retained.readingStatusItems)
+        assertEquals(local.reader.topReadingStatusItems, retained.topReadingStatusItems)
+        assertFalse(retained.showTopReadingStatusBar)
         listOf("[\"time\",\"time\"]", "[\"unknown\"]", "[1]").forEach { invalid ->
             assertThrows(IllegalArgumentException::class.java) { WebDavProjection.validateField(SyncDomain.SETTINGS, "@reader", "readingStatusItems", Json.parseToJsonElement(invalid)) }
+            assertThrows(IllegalArgumentException::class.java) { WebDavProjection.validateField(SyncDomain.SETTINGS, "@reader", "topReadingStatusItems", Json.parseToJsonElement(invalid)) }
         }
     }
-    @Test fun legacyDevicePreferencesCanOmitTapZonesButNotExistingFields() {
+    @Test fun legacyDevicePreferencesCanOmitTapZonesAndFeedbackButKeepRequiredFields() {
         val group = WebDavProjection.library(LibraryState(), includeDevicePreferences = true)
             .getValue(SyncDomain.SETTINGS).getValue("@reader").getValue("devicePreferences") as JsonObject
         WebDavProjection.validateField(SyncDomain.SETTINGS, "@reader", "devicePreferences", group)
-        WebDavProjection.validateField(SyncDomain.SETTINGS, "@reader", "devicePreferences", JsonObject(group - "tapZoneMap"))
+        val active = group.getValue("activeModeSettings") as JsonObject
+        val newFields = setOf("tapPageTurnFeedback", "horizontalRightToLeft", "rowRightToLeft")
+        val legacy = JsonObject(group - (newFields + "tapZoneMap") +
+            ("activeModeSettings" to JsonObject(active - newFields)))
+        WebDavProjection.validateField(SyncDomain.SETTINGS, "@reader", "devicePreferences", legacy)
         assertThrows(IllegalArgumentException::class.java) {
             WebDavProjection.validateField(SyncDomain.SETTINGS, "@reader", "devicePreferences", JsonObject(group - "brightness"))
         }
+    }
+
+    @Test fun pageDirectionsSyncOnlyWithDevicePreferencesAndIncludeInactiveProfiles() {
+        val normal = ReaderSettings(paginationMode = "auto", horizontalRightToLeft = true)
+        val remote = normal.withEInkMode(true).withPaginationMode("row")
+            .copy(horizontalRightToLeft = false, rowRightToLeft = true)
+        val library = LibraryState(reader = remote)
+        val domain = setOf(SyncDomain.SETTINGS)
+        val projection = WebDavProjection.library(library, includeDevicePreferences = true)
+        val docs = SyncReplica(deviceId = "a").track(emptyMap(), projection).bind("dataset").documents
+        WebDavProjection.validateRecords(docs.getValue(SyncDomain.SETTINGS))
+        val local = LibraryState(reader = ReaderSettings(paginationMode = "auto", rowRightToLeft = false))
+        assertFalse(WebDavProjection.applyLibrary(local, docs, domain).reader.rightToLeftPageTurn)
+        val restored = WebDavProjection.applyLibrary(local, docs, domain, includeDevicePreferences = true).reader
+        assertTrue(restored.rightToLeftPageTurn)
+        assertFalse(restored.withPaginationMode("auto").rightToLeftPageTurn)
+        assertTrue(restored.withEInkMode(false).rightToLeftPageTurn)
+        assertFalse(restored.withEInkMode(false).withPaginationMode("row").rightToLeftPageTurn)
     }
     private val web = BookRef("syosetu", "n1")
     private val local = BookRef("local", "file1")

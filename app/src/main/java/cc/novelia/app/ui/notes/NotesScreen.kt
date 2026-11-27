@@ -2,6 +2,8 @@
 
 package cc.novelia.app.ui.notes
 
+import cc.novelia.app.ui.components.base.AppTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.account.ProfileDetailCard
 import cc.novelia.app.ui.components.base.AppSelectionChip
@@ -19,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.Note
+import cc.novelia.app.sharing.ShareCard
+import cc.novelia.app.sharing.ShareCardDialog
+import cc.novelia.app.sharing.excerptCard
 import cc.novelia.app.ui.components.base.AppLazyColumn
 import cc.novelia.app.ui.account.ProfileDetailList
 import cc.novelia.app.ui.theme.appRoundedCornerShape
@@ -37,6 +42,7 @@ import cc.novelia.app.ui.i18n.Icon
     var bookKey by rememberSaveable { mutableStateOf(c.nav.currentBackStackEntry?.savedStateHandle?.remove<String>("notesBookKey")) }
     var choosingBook by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var sharedExcerpt by remember { mutableStateOf<ShareCard?>(null) }
     val export = rememberNoteExport(c)
     val settledQuery = rememberDebouncedQuery(query)
     val allNotes = remember(state.notes, state.books, state.positions) { presentNotes(state) }
@@ -45,9 +51,8 @@ import cc.novelia.app.ui.i18n.Icon
     val notes = remember(state.notes, state.books, state.positions, settledQuery, bookKey) { presentNotes(state, settledQuery, bookKey) }
     ProfileDetailScreen("书签与笔记", c::back) { padding -> ProfileDetailList(Modifier.padding(padding)) {
         item(key = "note-search") {
-            OutlinedTextField(query, { query = it }, label = { Text("搜索书名、章节、摘录或笔记") }, singleLine = true,
-                leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = appRoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            AppTextField(query, { query = it }, label = { Text("搜索书名、章节、摘录或笔记") }, singleLine = true,
+                leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth().testTag("notes-search"))
         }
         item(key = "note-filter") {
@@ -73,6 +78,10 @@ import cc.novelia.app.ui.i18n.Icon
                 }) { Text("回到原文") }
                 AppTextButton(onClick = { editing = note }, modifier = Modifier.heightIn(min = 48.dp)) { Text("编辑笔记") }
                 AppTextButton(onClick = { c.share("${item.bookTitle} · ${item.chapterTitle}\n\n${note.quote}" + if(note.text.isNotBlank()) "\n\n${note.text}" else "") }) { Text("分享") }
+                if (note.quote.isNotBlank()) AppTextButton(onClick = {
+                    val parentKey = state.books.firstOrNull { it.book.ref.key == note.key }?.parentWenkuKey
+                    sharedExcerpt = note.excerptCard(item.bookTitle, item.chapterTitle, parentKey)
+                }) { Text("分享摘录图片") }
                 AppTextButton(onClick = {
                     c.store.update { it.copy(notes = it.notes.filterNot { n -> n.id == note.id }) }
                     c.message("笔记已删除", actionLabel = "撤销") {
@@ -82,6 +91,7 @@ import cc.novelia.app.ui.i18n.Icon
             }
         } } }
     } }
+    sharedExcerpt?.let { card -> ShareCardDialog(card) { sharedExcerpt = null } }
     if(choosingBook) AppSheet(onDismissRequest = { choosingBook = false }) {
         AppLazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item { Text("按书籍查看", Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge) }

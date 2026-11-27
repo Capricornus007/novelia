@@ -130,6 +130,27 @@ class ReaderToolbarOverlayTest {
 
     @Test fun pagedStatusBarCanBeHiddenPerBookAndRestored() = verifyStatusBarPreference("auto")
 
+    @Test fun topBookBarAndBottomProgressStayVisibleWithoutRepaginatingForTheMenu() = verifyTopBar("auto")
+
+    @Test fun scrollingBodyAlsoReservesTopBarSpace() = verifyTopBar("scroll")
+
+    @Test fun rowPagingAlsoReservesTopBarSpace() = verifyTopBar("row")
+
+    private fun verifyTopBar(mode: String) = withReader(
+        ReaderSettings(paginationMode = mode, showTopReadingStatusBar = true, topReadingStatusItems = listOf("book"), readingStatusItems = listOf("progress"))
+    ) { _, _ ->
+        compose.onNodeWithTag("reader-top-status-book-title").assertIsDisplayed().assertTextEquals("工具栏覆盖测试")
+        val tag = if(mode == "scroll") "reader-scroll" else "reader-page"
+        val body = snapshot(tag)
+        val header = compose.onNodeWithTag("reader-top-reading-status-bar").fetchSemanticsNode().boundsInRoot
+        assertTrue(body.all { it.second.top >= header.bottom - 1f })
+        compose.onNodeWithTag(tag).performTouchInput { click(center) }
+        assertToolbarHidden()
+        compose.onNodeWithTag("reader-top-status-book-title").assertIsDisplayed()
+        compose.onNodeWithTag("reader-chapter-progress").assertIsDisplayed()
+        assertEquals(body, snapshot(tag))
+    }
+
     private fun verifyStatusBarPreference(mode: String) = withReader(
         ReaderSettings(paginationMode = mode, showPageButtons = false)
     ) { app, ref ->
@@ -402,6 +423,11 @@ class ReaderToolbarOverlayTest {
         compose.onNodeWithText("上拉加载下一章").assertIsDisplayed()
         assertChapterUnchanged(app, ref, "first")
         compose.onNodeWithTag("reader-seek-preview").assertTextEquals("100%")
+        compose.onNodeWithTag("reader-seek-bar").performSemanticsAction(SemanticsActions.SetProgress) { it(.7f) }
+        compose.onNodeWithTag("reader-undo-seek").assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { app.store.state.value.positions[ref.key]?.textOffset == anchor.textOffset }
+        assertEquals(anchor.index, app.store.state.value.positions.getValue(ref.key).index)
+        compose.onNodeWithTag("reader-undo-seek").assertDoesNotExist()
         compose.onNodeWithTag("reader-seek-bar").performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
         compose.waitUntil(10_000) { app.store.state.value.positions[ref.key]?.let { it.index == 0 && it.offset == 0 } == true }
     }
@@ -428,6 +454,8 @@ class ReaderToolbarOverlayTest {
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
         assertChapterProgress(total, total)
         assertChapterUnchanged(app, ref, "first")
+        compose.onNodeWithTag("reader-undo-seek").performClick()
+        compose.waitUntil(10_000) { pageNumbers().first == 1 }
     }
 
     @Test fun eInkSeekDefersPageRefreshUntilReleaseAndCancelledPreviewDoesNotNavigate() = withReader(
@@ -442,10 +470,11 @@ class ReaderToolbarOverlayTest {
         slider.performTouchInput { cancel() }
         assertEquals(1, pageNumbers().first)
         compose.onNodeWithText("松手跳转").assertDoesNotExist()
+        compose.onNodeWithTag("reader-undo-seek").assertDoesNotExist()
         slider.performTouchInput { down(Offset(width * .2f, centerY)); moveTo(Offset(width * .8f, centerY), delayMillis = 300); up() }
         compose.waitUntil(10_000) { pageNumbers().first > total / 2 }
-        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
-        assertEquals(1, pageNumbers().first)
+        compose.onNodeWithTag("reader-undo-seek").performClick()
+        compose.waitUntil(10_000) { pageNumbers().first == 1 }
     }
 
     @Test fun eInkScrollingSeekCommitsOnReleaseAndRetainsAnExactLongParagraphAnchor() = withReader(
@@ -609,7 +638,7 @@ class ReaderToolbarOverlayTest {
     }
 
     @Test fun lastChapterReturnOpensTheBookDetailsContentsInsteadOfTheReaderDrawer() = withReader(
-        ReaderSettings(), listOf(LocalChapter("first", "末章测试", listOf("全书完。")))
+        ReaderSettings(), listOf(LocalChapter("first", "末章测试", listOf("全书完。"))), fromShelfContinue = true
     ) { _, _ ->
         scrollToChapterEnd()
         compose.onNodeWithText("返回目录").assertIsDisplayed().performClick()
@@ -1078,7 +1107,7 @@ class ReaderToolbarOverlayTest {
         LocalChapter("first", "第一章 林间旅途", List(6) { paragraph ->
             (1..80).joinToString("") { "第${paragraph + 1}段第${it}句，旅人沿着森林小路前行，寻找远处的小镇。" }
         })
-    ), tapTutorialSeen: Boolean = true, block: (NoveliaApplication, BookRef) -> Unit) {
+    ), tapTutorialSeen: Boolean = true, fromShelfContinue: Boolean = false, block: (NoveliaApplication, BookRef) -> Unit) {
         compose.waitUntil(15_000) { compose.onAllNodesWithText("本地文件").fetchSemanticsNodes().isNotEmpty() }
         val app = compose.activity.application as NoveliaApplication
         val previous = app.store.state.value
@@ -1086,13 +1115,21 @@ class ReaderToolbarOverlayTest {
         try {
             compose.runOnIdle {
                 app.store.update { it.copy(reader = settings, reducedMotion = false, bookSettings = it.bookSettings - ref.key,
-                    positions = it.positions - ref.key, historyPaused = false, readerTapTutorialSeen = tapTutorialSeen) }
+                    positions = if(fromShelfContinue) mapOf(ref.key to Position("first")) else it.positions - ref.key,
+                    historyPaused = false, readerTapTutorialSeen = tapTutorialSeen) }
                 app.store.saveDocument(LocalDocument(ref.id, "工具栏覆盖测试", "txt", chapters))
                 app.store.saveBook(BookCard(ref, "工具栏覆盖测试"))
             }
-            compose.onNodeWithText("本地文件").performClick()
-            compose.onNodeWithText("工具栏覆盖测试").performClick()
+            if (fromShelfContinue) {
+                compose.onNodeWithText("我的书架").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("shelf-continue-reading").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("shelf-continue-reading").performClick()
+            } else {
+                compose.onNodeWithText("本地文件").performClick()
+                compose.onNodeWithText("工具栏覆盖测试").performClick()
+            }
             compose.waitUntil(15_000) { app.store.state.value.positions[ref.key]?.chapterId == "first" }
+            if (fromShelfContinue) compose.waitUntil(10_000) { compose.onAllNodesWithTag("reader-scroll").fetchSemanticsNodes().isNotEmpty() }
             compose.waitForIdle()
             block(app, ref)
         } finally {

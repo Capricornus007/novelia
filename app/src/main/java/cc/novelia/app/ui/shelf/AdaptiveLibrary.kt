@@ -17,6 +17,7 @@ import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.ui.book.BookScreen
 import cc.novelia.app.ui.components.base.EmptyState
 import cc.novelia.app.ui.navigation.AppController
+import cc.novelia.app.ui.navigation.SELECT_SHELF_BOOK
 import cc.novelia.app.ui.navigation.SHOW_SHELF_LIST
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -26,6 +27,13 @@ import kotlinx.coroutines.flow.map
     sharedDocuments: List<Uri> = emptyList(), onSharedDocumentsConsumed: (List<Uri>) -> Unit = {},
     onCompactDetailChanged: (Boolean) -> Unit = {}) {
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val requestedBook by navigationState.getStateFlow<String?>(SELECT_SHELF_BOOK, null).collectAsStateWithLifecycle()
+    LaunchedEffect(requestedBook) {
+        requestedBook?.let {
+            selectedKey = it
+            navigationState.set<String?>(SELECT_SHELF_BOOK, null)
+        }
+    }
     val showShelfList by navigationState.getStateFlow(SHOW_SHELF_LIST, false).collectAsStateWithLifecycle()
     LaunchedEffect(showShelfList) {
         if (showShelfList) {
@@ -37,7 +45,7 @@ import kotlinx.coroutines.flow.map
         .collectAsStateWithLifecycle(initialValue = remember(c.store) { c.store.state.value.books })
     LaunchedEffect(selectedKey, books) {
         val ref = selectedKey?.let { BookRef.fromKey(it) } ?: return@LaunchedEffect
-        if(ref.isLocal) {
+        if(!ref.isOnline) {
             // 等书库完成加载后，再检查恢复的选中项；
             // 等待结束后读取最新状态，避免使用组合开始时的旧快照。
             c.app.initialization.await()
@@ -55,7 +63,10 @@ import kotlinx.coroutines.flow.map
                 if(ref.isLocal && !expanded) c.book(ref) else selectedKey = ref.key
             }, selectedBookKey = selectedKey, sharedDocuments = sharedDocuments, onSharedDocumentsConsumed = onSharedDocumentsConsumed)
         },
-        detail = { key -> BookScreen(c, BookRef.fromKey(key), onBack = { selectedKey = null }) },
+        detail = { key ->
+            val ref = BookRef.fromKey(key)
+            BookScreen(c, ref, onBack = { selectedKey = null }, navigationState = navigationState, startAtContents = ref.isWenku)
+        },
     )
 }
 

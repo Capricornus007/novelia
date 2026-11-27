@@ -9,6 +9,8 @@ import android.app.Application
 import cc.novelia.app.data.auth.Session
 import cc.novelia.app.data.catalog.KeywordStore
 import cc.novelia.app.data.catalog.ClipboardLinkHistory
+import cc.novelia.app.data.chapters.ChapterOffline
+import cc.novelia.app.data.chapters.ChapterCacheQueue
 import cc.novelia.app.data.model.User
 import cc.novelia.app.data.network.NoveliaApi
 import cc.novelia.app.data.community.NovelCommentApi
@@ -18,6 +20,7 @@ import cc.novelia.app.data.network.BookSourceInterceptor
 import cc.novelia.app.data.network.echRedirects
 import cc.novelia.app.data.network.echCallTimeout
 import cc.novelia.app.data.network.newNetworkCall
+import cc.novelia.app.data.network.setDownloadConcurrency
 import cc.novelia.app.data.storage.LocalStore
 import cc.novelia.app.data.sync.CloudSyncWorker
 import cc.novelia.app.data.webdav.WebDavConfigStore
@@ -39,6 +42,7 @@ import coil3.memory.MemoryCache
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -55,7 +59,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import cc.novelia.app.startup.StartupLoader
 import cc.novelia.app.startup.StartupStep
-import cc.novelia.app.startup.StartupAppearance
+import cc.novelia.app.startup.startupAppearance
 import cc.novelia.app.startup.StartupAppearanceStore
 
 import cc.novelia.app.ui.i18n.ZhLanguage
@@ -84,9 +88,20 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
     private var webDavPoll: Job? = null
     private var webDavEdit: Job? = null
     internal val clipboardLinkHistory = ClipboardLinkHistory()
+    internal val chapterCacheQueue by lazy { ChapterCacheQueue(applicationScope, ChapterOffline(store, api, session)::cache) }
     val metadataCache get() = store.metadataCache
     internal val uiResults = cc.novelia.app.data.cache.UiResultStore()
     val api by lazy { NoveliaApi(session, transport = httpTransport, onResourceMutation = ::novelChanged, onKeywords = { tags -> keywords.enqueueObservation(tags) }) }
+    internal val bookDownloadClient by lazy {
+        api.downloadTransport.also { client ->
+            client.dispatcher.setDownloadConcurrency(store.state.value.downloadConcurrency)
+            applicationScope.launch {
+                store.state.map { it.downloadConcurrency }.distinctUntilChanged().collect { limit ->
+                    client.dispatcher.setDownloadConcurrency(limit)
+                }
+            }
+        }
+    }
     private val mutableForumBlacklistRevision = MutableStateFlow(0L)
     val forumBlacklistRevision = mutableForumBlacklistRevision.asStateFlow()
     private fun blacklistChanged() { mutableForumBlacklistRevision.update { it + 1 } }
@@ -104,12 +119,26 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
     internal val startupAppearance by lazy { StartupAppearanceStore(this) }
     val initialization by lazy { applicationScope.async {
         startup.load(listOf(
-            StartupStep.LIBRARY to { startupAppearance.update(StartupAppearance(store.state.value.theme, store.state.value.amoledBlack)) },
-            StartupStep.CONNECTION to { webDavConfig; bookSources; session; forumSession; Unit },
-            StartupStep.KEYWORDS to { keywords.observe(store.state.value.books.flatMap { it.book.tags }); Unit },
-            StartupStep.INTERFACE to { api; forumApi; novelCommentApi; imageLoader.diskCache; stickerPacks.load(); Unit }
+            StartupStep.LIBRARY to { startupAppearance.update(store.state.value.startupAppearance()) },
+            StartupStep.CONNECTION to { bookSources; session; api; Unit }
         ))
     } }
+    // 后台同步也可以先于 Activity 启动。两种入口共享同一次书架标签收集。
+    private val shelfKeywordScan = applicationScope.async(start = CoroutineStart.LAZY) {
+        initialization.await()
+        keywords.enqueueObservation(store.state.value.books.flatMap { it.book.tags })
+    }
+    private val stickerScan = applicationScope.launch(start = CoroutineStart.LAZY) { stickerPacks.load() }
+
+    internal fun onFirstContentFrame() {
+        shelfKeywordScan.start()
+        stickerScan.start()
+    }
+
+    internal suspend fun awaitShelfKeywords() {
+        shelfKeywordScan.await()
+        keywords.flushObservations()
+    }
     internal val launcherIcons by lazy { LauncherIconManager(this) }
 
     private fun novelChanged(mutation: cc.novelia.app.data.network.MetadataMutation) {
@@ -135,7 +164,7 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
         applicationScope.launch { store.cacheGeneration.collect { uiResults.clear() } }
         applicationScope.launch {
             initialization.await()
-            store.state.map { StartupAppearance(it.theme, it.amoledBlack) }.distinctUntilChanged()
+            store.state.map { it.startupAppearance() }.distinctUntilChanged()
                 .collect { startupAppearance.update(it) }
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

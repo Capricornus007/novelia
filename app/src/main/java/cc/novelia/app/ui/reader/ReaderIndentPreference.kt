@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.reader
 
+import cc.novelia.app.ui.components.base.AppTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,7 +58,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("每格相当于一个全角字符，0 表示不缩进。", style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(input, { input = it }, Modifier.width(128.dp).focusRequester(focus).testTag("reader-indent-input"),
+                AppTextField(input, { input = it }, Modifier.width(128.dp).focusRequester(focus).testTag("reader-indent-input"),
                     label = { Text("格数") }, suffix = { Text("格") }, singleLine = true,
                     textStyle = MaterialTheme.typography.titleLarge.copy(textAlign = TextAlign.Center),
                     isError = parsed == null,

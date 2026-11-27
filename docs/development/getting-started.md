@@ -52,14 +52,14 @@ APK 归档到 `outputs/packages/debug/`，日志在 `outputs/logs/`。脚本不�
 | `./build.sh <任务...>` | 执行指定 Gradle 任务，不整理 APK 归档 |
 | `./scripts/prepare-release.sh ...` | 正式签名与发行附件，前提见[发布指南](../maintenance/releasing.md) |
 
-Debug 和本地 Release 都支持 `--abi`、`--offline` 和 `--verify`。默认 ABI 为 `universal`，也可选 `arm64-v8a`、`armeabi-v7a`、`x86_64`、`x86`：
+Debug 和本地 Release 都支持 `--abi`、`--offline` 和 `--verify`。默认 ABI 为 `universal`，同时编译四种 ECH 架构；指定 `arm64-v8a`、`armeabi-v7a`、`x86_64` 或 `x86` 时，Go 只编译对应架构。单独构建 ECH 可运行 `./scripts/build-ech.sh --abi arm64-v8a`。各单架构产物分别保存在 `native/ech/build/<ABI>/`，切回同一架构时 Gradle 可复用已有 AAR：
 
 ```sh
 ./scripts/build-release.sh --abi arm64-v8a --verify
 ./scripts/build-debug.sh --offline
 ```
 
-`-Verify` 不运行设备测试；原生 AAR 构建自身依赖 Go 单元测试。Go 的真实网络测试另有显式开关，见[测试指南](../quality/testing.md)。
+`--verify` 不运行设备测试；原生 AAR 构建自身依赖 Go 单元测试。Go 的真实网络测试另有显式开关，见[测试指南](../quality/testing.md)。
 
 普通应用包名为 `cc.novelia.app`，Debug 默认没有独立后缀。安装到已有同包名应用的设备时，需要签名兼容且版本满足升级要求。不同签名之间迁移前先[备份阅读资料](../data/backup-and-recovery.md)。大书库测试脚本通过 `-PisolatedLibraryTests=true` 使用独立 Debug 包名 `cc.novelia.app.librarytest`，不会覆盖已有应用。
 

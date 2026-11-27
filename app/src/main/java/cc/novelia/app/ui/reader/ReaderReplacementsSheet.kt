@@ -74,11 +74,11 @@ import cc.novelia.app.ui.i18n.Icon
                 AppScrollColumn(Modifier.weight(1f), contentModifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     ReplacementStep("1", "找到原文字", "与正文一致，区分大小写")
-                    OutlinedTextField(source, { source = it }, label = { Text("要替换的文字") }, placeholder = { Text("例如：爱丽丝") },
+                    AppTextField(source, { source = it }, label = { Text("要替换的文字") }, placeholder = { Text("例如：爱丽丝") },
                         singleLine = true, isError = duplicate || source.length > MAX_READER_REPLACEMENT_LENGTH,
                         modifier = Modifier.fillMaxWidth().testTag("reader-replacement-source"), supportingText = { Text("${source.length} / 120") })
                     ReplacementStep("2", "填写新文字", "保存后，用这个词替代原文字")
-                    OutlinedTextField(target, { target = it }, label = { Text("显示为") }, placeholder = { Text("例如：艾莉丝") },
+                    AppTextField(target, { target = it }, label = { Text("显示为") }, placeholder = { Text("例如：艾莉丝") },
                         singleLine = true, isError = identical || target.length > MAX_READER_REPLACEMENT_LENGTH,
                         modifier = Modifier.fillMaxWidth().testTag("reader-replacement-target"), supportingText = { Text("${target.length} / 120") })
                     if(error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -125,7 +125,7 @@ import cc.novelia.app.ui.i18n.Icon
                         }
                     }
                     if(settings.textReplacements.isNotEmpty()) item {
-                        OutlinedTextField(query, { query = it }, label = { Text("查找原词或替换词") }, singleLine = true,
+                        AppTextField(query, { query = it }, label = { Text("查找原词或替换词") }, singleLine = true,
                             leadingIcon = { Icon(Icons.Outlined.Search, null) }, modifier = Modifier.fillMaxWidth())
                     }
                     if(sample.isNotBlank() && settings.textReplacements.isNotEmpty()) item {

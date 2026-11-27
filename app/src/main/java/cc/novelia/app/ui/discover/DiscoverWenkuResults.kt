@@ -38,7 +38,7 @@ import cc.novelia.app.ui.components.book.BookFavoriteIndicator
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.LocalEInkMode
 import cc.novelia.app.ui.theme.appReducedMotion
-import cc.novelia.app.ui.theme.appRoundedCornerShape
+import cc.novelia.app.ui.theme.appBookCoverShape
 import cc.novelia.app.ui.theme.motionClickable
 
 /** 用懒加载的封面行复用应用的电子纸翻屏与搜索收起手势。 */
@@ -78,14 +78,13 @@ import cc.novelia.app.ui.theme.motionClickable
                 modifier = Modifier.fillMaxSize(),
                 state = if(showGrid) gridScroll else listScroll,
                 listModifier = Modifier.testTag(if(showGrid) "discover-wenku-grid" else "discover-wenku-list"),
-                contentPadding = if(showGrid) PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp)
-                    else PaddingValues(bottom = 20.dp),
+                contentPadding = PaddingValues(top = if(showGrid) 8.dp else 0.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(if(showGrid) 14.dp else 0.dp),
                 onPageTurn = onPageTurn,
             ) {
                 if(books.isEmpty()) item(key = "empty", contentType = "empty") { emptyContent() }
                 if(showGrid) items(rows, key = { it.first().ref.key }, contentType = { "cover-row" }) { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach { book ->
                             key(book.ref.key) { DiscoverWenkuCover(book, { onBookClick(book) }, Modifier.weight(1f)) }
                         }
@@ -115,7 +114,7 @@ import cc.novelia.app.ui.theme.motionClickable
 @Composable private fun DiscoverWenkuCover(book: BookCard, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val eInk = LocalEInkMode.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(appRoundedCornerShape(12.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(appBookCoverShape())
             .motionClickable(onClick = onClick).semantics(mergeDescendants = true) { role = Role.Button }
             .testTag("discover-wenku-cover-${book.ref.key}")) {
             BookCover(book, Modifier.matchParentSize().clearAndSetSemantics {}, showFallbackTitle = false)

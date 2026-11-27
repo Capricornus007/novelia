@@ -24,16 +24,23 @@ import cc.novelia.app.data.library.withCloudFavoritesAddedByCloudFolders
 import cc.novelia.app.data.library.withCloudReadingMetadata
 import cc.novelia.app.data.model.BookCard
 import cc.novelia.app.data.model.BookRef
+import cc.novelia.app.data.model.CLOUD_DEFAULT_FOLDER_ID
 import cc.novelia.app.data.model.CloudFolders
 import cc.novelia.app.data.model.CloudShelfLocation
 import cc.novelia.app.data.model.restoredCloudShelfLocation
 import cc.novelia.app.data.model.Folder
+import cc.novelia.app.data.model.cloudFavoriteFolderOrder
+import cc.novelia.app.data.model.cloudShelfSort
+import cc.novelia.app.data.model.orderedLocalFavoriteFolders
+import cc.novelia.app.data.model.withCloudFavoriteFolderOrder
+import cc.novelia.app.data.model.withCloudShelfSort
 import cc.novelia.app.data.network.ALL_CLOUD_FAVORITES
 import cc.novelia.app.data.network.CloudWebFilter
 import cc.novelia.app.data.network.cloudFavorites
 import cc.novelia.app.data.network.allCloudFavorites
 import cc.novelia.app.data.network.cloudFolderChoices
 import cc.novelia.app.data.network.resolveCloudFavoriteFolders
+import cc.novelia.app.data.sync.pendingFavoriteAction
 import cc.novelia.app.ui.components.base.AsyncContent
 import cc.novelia.app.ui.components.base.CachedAsyncContent
 import cc.novelia.app.ui.components.base.rememberCachedListState
@@ -46,16 +53,18 @@ import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
-@Composable fun CloudShelf(c: AppController, onOpenBook: (BookRef) -> Unit = c::book, selectedBookKey: String? = null, active: Boolean = true, onSelectionStateChanged: (Boolean, Boolean) -> Unit = { _, _ -> }) {
+@Composable fun CloudShelf(c: AppController, onOpenBook: (BookRef) -> Unit = c::book, selectedBookKey: String? = null, active: Boolean = true,
+    observeInvalidation: Boolean = true, onSelectionStateChanged: (Boolean, Boolean) -> Unit = { _, _ -> }) {
     val profile by c.session.profile.collectAsStateWithLifecycle()
     if (profile == null) {
         EmptyState("连接你的云端书架", "登录原站账号，访问网络小说和文库收藏。", Icons.Outlined.CloudQueue, "登录", { c.go("login") })
         return
     }
-    key(profile!!.username) { CloudShelfAccount(c, profile!!.username, onOpenBook, selectedBookKey, active, onSelectionStateChanged) }
+    key(profile!!.username) { CloudShelfAccount(c, profile!!.username, onOpenBook, selectedBookKey, active, observeInvalidation, onSelectionStateChanged) }
 }
 
-@Composable private fun CloudShelfAccount(c: AppController, account: String, onOpenBook: (BookRef) -> Unit, selectedBookKey: String?, active: Boolean, onSelectionStateChanged: (Boolean, Boolean) -> Unit) {
+@Composable private fun CloudShelfAccount(c: AppController, account: String, onOpenBook: (BookRef) -> Unit, selectedBookKey: String?, active: Boolean,
+    observeInvalidation: Boolean, onSelectionStateChanged: (Boolean, Boolean) -> Unit) {
     val local by c.store.state.collectAsStateWithLifecycle()
     val cacheGeneration by c.store.cacheGeneration.collectAsStateWithLifecycle()
     val binding = c.session.capture()
@@ -66,7 +75,7 @@ import cc.novelia.app.ui.i18n.Icon
     var create by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<Folder?>(null) }
     var deleting by remember { mutableStateOf<Folder?>(null) }
-    var sort by rememberSaveable { mutableStateOf("update") }
+    val sort = local.cloudShelfSort(account)
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     var source by rememberSaveable { mutableStateOf(providers.keys.joinToString(",")) }
@@ -81,7 +90,7 @@ import cc.novelia.app.ui.i18n.Icon
     var bulkLocal by remember { mutableStateOf<List<BookCard>?>(null) }
     var bulkImport by remember { mutableStateOf<Boolean?>(null) }
     var importProgress by remember { mutableStateOf<String?>(null) }
-    var bulkRemoval by remember { mutableStateOf<Pair<String, List<BookCard>>?>(null) }
+    var bulkRemoval by remember { mutableStateOf<String?>(null) }
     SideEffect { onSelectionStateChanged(active && managing, bulkBusy) }
     DisposableEffect(onSelectionStateChanged) { onDispose { onSelectionStateChanged(false, false) } }
     BackHandler(active && managing) { if(!bulkBusy) { managing = false; selection = emptyMap() } }
@@ -137,9 +146,12 @@ import cc.novelia.app.ui.i18n.Icon
         val filterHeight = maxHeight * .9f
         // 已有收藏夹时静默更新辅助数据，仅书籍列表显示刷新提示，避免上下两条加载条。
         CachedAsyncContent(c.uiResults.folders, foldersKey, load = { c.api.get<CloudFolders>("user/favored") }, refreshKey = refreshKey,
-            observeInvalidation = !bulkBusy, validate = { c.session.ensureCurrent(binding) }, showRefreshIndicator = false) { folders, _ ->
+            observeInvalidation = observeInvalidation && !bulkBusy, validate = { c.session.ensureCurrent(binding) }, showRefreshIndicator = false) { folders, _ ->
             val realFolders = if (kind == 0) folders.favoredWeb else folders.favoredWenku
-            val choices = cloudFolderChoices(realFolders)
+            val folderOrder = local.cloudFavoriteFolderOrder(account, kind == 1)
+            val choices = remember(realFolders, folderOrder) {
+                cloudFolderChoices(folderOrder.ordered(realFolders, CLOUD_DEFAULT_FOLDER_ID))
+            }
             val current = CloudShelfLocation(kind, folderId).resolveFolder(choices)
             // 分页器会预组合邻页，只有实际打开云端书架时才保存选择。
             LaunchedEffect(active, kind, current?.id, local.rememberLastShelfFolder) {
@@ -157,8 +169,16 @@ import cc.novelia.app.ui.i18n.Icon
             val cachedPage = c.uiResults.cloudPages.snapshot(requestKey)?.value
             var pageCount by remember(requestKey) { mutableStateOf(cachedPage?.items?.size) }
             var controlsHeight by remember { mutableIntStateOf(0) }
+            val toolsExpanded = local.shelfControlsExpanded
+            val showControlsToggle = !managing && !bulkBusy
             Column(Modifier.fillMaxSize()) {
-                CompactCloudControls(choices, current, { folderId = it; page = 0 }, sort, { sort = it; page = 0 }, kind, filter,
+                CompactCloudControls(choices, current, { folderId = it; page = 0 }, sort, { value ->
+                    page = 0
+                    c.action {
+                        c.session.ensureCurrent(binding)
+                        c.store.updateAndFlush { it.withCloudShelfSort(account, value) }
+                    }
+                }, kind, filter,
                     onApply = { nextKind, next ->
                         if(kind != nextKind) { kind = nextKind; folderId = ""; query = ""; submitted = "" }
                         source = next.source; type = next.type; level = next.level; translate = next.translate; page = 0
@@ -166,7 +186,22 @@ import cc.novelia.app.ui.i18n.Icon
                     onClearQuery = { query = ""; submitted = ""; page = 0 }, expanded = expanded, onExpanded = { expanded = it },
                     countLabel = pageCount?.let { "本页 $it 本" } ?: "加载中", maxHeight = filterHeight, active = active,
                     visible = !managing, modifier = Modifier.onSizeChanged { controlsHeight = it.height },
-                    grid = local.cloudShelfGrid, onToggleLayout = { c.store.update { it.copy(cloudShelfGrid = !it.cloudShelfGrid) } }) { close ->
+                    grid = local.cloudShelfGrid, onToggleLayout = { c.store.update { it.copy(cloudShelfGrid = !it.cloudShelfGrid) } },
+                    folderOrder = folderOrder, collapsed = !toolsExpanded, onOrderFolders = { order ->
+                        val isWenku = kind == 1
+                        c.action {
+                            c.session.ensureCurrent(binding)
+                            c.store.update { it.withCloudFavoriteFolderOrder(account, isWenku, order) }
+                        }
+                    }, footer = {
+                        if(showControlsToggle) {
+                            val hasActiveFilters = (choices.size > 1 && current?.id != ALL_CLOUD_FAVORITES) ||
+                                kind == 1 || filter != CloudWebFilter()
+                            ShelfControlsToggle(toolsExpanded, hasActiveFilters, enabled = active) {
+                                c.store.update { it.copy(shelfControlsExpanded = !it.shelfControlsExpanded) }
+                            }
+                        }
+                    }) { close ->
                     DropdownMenuItem({ Text("新建收藏夹") }, { close(); create = true }, leadingIcon = { Icon(Icons.Outlined.Add, null) })
                     if(editable != null) {
                         DropdownMenuItem({ Text("重命名收藏夹") }, { close(); rename = editable })
@@ -174,52 +209,57 @@ import cc.novelia.app.ui.i18n.Icon
                     }
                     DropdownMenuItem({ Text("刷新收藏夹") }, { close(); version++ }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) })
                 }
-                if(current == null) EmptyState("创建第一个云端收藏夹", "收藏夹与原站同步。", action = "新建收藏夹", onAction = { create = true })
-                else {
-                    val listState = rememberCachedListState(c.uiResults.cloudPages, requestKey)
-                    val gridState = rememberCachedListState(c.uiResults.cloudPages, requestKey, "grid")
-                    CachedAsyncContent(c.uiResults.cloudPages, requestKey, refreshKey = refreshKey, modifier = Modifier.weight(1f), load = {
-                        c.api.cloudFavorites(kind == 1, current.id, page, sort, filter)
-                    }, observeInvalidation = !bulkBusy, validate = { c.session.ensureCurrent(binding) },
-                        onLoaded = { pageCount = it.items.size }) { result, retry ->
-                        LaunchedEffect(result.items, account) {
-                            if(c.session.profile.value?.username != account) return@LaunchedEffect
-                            c.store.update { it.withCloudReadingMetadata(result.items, account) }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    val listState = if(current != null) rememberCachedListState(c.uiResults.cloudPages, requestKey) else null
+                    val gridState = if(current != null) rememberCachedListState(c.uiResults.cloudPages, requestKey, "grid") else null
+                    if(current == null || listState == null || gridState == null)
+                        EmptyState("创建第一个云端收藏夹", "收藏夹与原站同步。", action = "新建收藏夹", onAction = { create = true })
+                    else {
+                        CachedAsyncContent(c.uiResults.cloudPages, requestKey, refreshKey = refreshKey, modifier = Modifier.fillMaxSize(), load = {
+                            c.api.cloudFavorites(kind == 1, current.id, page, sort, filter)
+                        }, observeInvalidation = observeInvalidation && !bulkBusy, validate = { c.session.ensureCurrent(binding) },
+                            onLoaded = { pageCount = it.items.size }) { result, retry ->
+                            LaunchedEffect(result.items, account) {
+                                if(c.session.profile.value?.username != account) return@LaunchedEffect
+                                c.store.update { it.withCloudReadingMetadata(result.items, account) }
+                            }
+                            CloudShelfBooks(result.items, local, account, listState, page, result.pageNumber, { page = it },
+                                managing, { managing = it; if(it) { expanded = false; focus.clearFocus() } }, selection, { selection = it },
+                                bulkBusy, bulkProgress, active, controlsHeight, selectedBookKey,
+                                onOpenBook = { expanded = false; onOpenBook(it) }, onLocal = { bulkLocal = selection.values.toList() },
+                                onRemove = { bulkRemoval = current.id }, onRetry = retry,
+                                onReadBook = { ref, chapter -> c.read(ref, chapter) },
+                                grid = local.cloudShelfGrid, gridState = gridState,
+                                onImportAll = { bulkImport = it }, progressLabel = importProgress,
+                                metadata = { rememberCloudBookMetadata(c, it, account, refreshKey) }, actions = { displayed, canAct ->
+                                    val book = displayed
+                                    val cancelling = pendingFavoriteAction(local.pending, account, book.ref)?.method == "DELETE"
+                                    if(cancelling) AppTextButton(onClick = { if(canAct()) c.action {
+                                        val restoreFolder = book.favored?.takeIf { it != ALL_CLOUD_FAVORITES && it.isNotBlank() }
+                                            ?: current.id.takeUnless { it == ALL_CLOUD_FAVORITES }
+                                        val folder = realFolders.firstOrNull { it.id == restoreFolder }
+                                        if(folder != null) { c.addCloudFavorite(displayed, folder, binding); version++ }
+                                        else { c.pendingFavoriteCloud = true; c.pendingFavorite = book }
+                                    } }) { Text("撤销") }
+                                })
                         }
-                        CloudShelfBooks(result.items, local, account, listState, page, result.pageNumber, { page = it },
-                            managing, { managing = it; if(it) { expanded = false; focus.clearFocus() } }, selection, { selection = it },
-                            bulkBusy, bulkProgress, active, controlsHeight, selectedBookKey,
-                            onOpenBook = { expanded = false; onOpenBook(it) }, onLocal = { bulkLocal = selection.values.toList() },
-                            onRemove = { bulkRemoval = current.id to selection.values.toList() }, onRetry = retry,
-                            onReadBook = { ref, chapter -> c.read(ref, chapter) },
-                            grid = local.cloudShelfGrid, gridState = gridState,
-                            onImportAll = { bulkImport = it }, progressLabel = importProgress,
-                            metadata = { rememberCloudBookMetadata(c, it, account, refreshKey) }, actions = { displayed, canAct ->
-                                val book = displayed
-                                val cancelling = pendingFavoriteAction(local.pending, account, book.ref)?.method == "DELETE"
-                                if(cancelling) AppTextButton(onClick = { if(canAct()) c.action {
-                                    val restoreFolder = book.favored?.takeIf { it != ALL_CLOUD_FAVORITES && it.isNotBlank() }
-                                        ?: current.id.takeUnless { it == ALL_CLOUD_FAVORITES }
-                                    if(restoreFolder != null) { c.addCloudFavorite(displayed, restoreFolder); version++ }
-                                    else { c.pendingFavoriteCloud = true; c.pendingFavorite = book }
-                                } }) { Text("撤销") }
-                            })
                     }
                 }
             }
         }
     }
-    bulkLocal?.let { books -> CloudFavoriteLocalSheet(local.folders, books.size, { bulkLocal = null },
+    bulkLocal?.let { books -> CloudFavoriteLocalSheet(local.orderedLocalFavoriteFolders(), books.size, { bulkLocal = null },
         onCloudFolders = { importBooks(null, books) }) { folder ->
         importBooks(folder, books)
     } }
-    bulkImport?.let { wenku -> CloudFavoriteImportSheet(local.folders, wenku, { bulkImport = null },
+    bulkImport?.let { wenku -> CloudFavoriteImportSheet(local.orderedLocalFavoriteFolders(), wenku, { bulkImport = null },
         onCloudFolders = { importBooks(null, wenku = wenku) }) { folder ->
         importBooks(folder, wenku = wenku)
     } }
-    bulkRemoval?.let { (selectedFolder, books) ->
-        ConfirmDialog("取消 ${books.size} 本云端收藏？", "仅取消所选作品的云端收藏，本地收藏和阅读记录会保留。",
-            { bulkRemoval = null }, confirmLabel = "取消云端收藏") {
+    bulkRemoval?.let { selectedFolder ->
+        CloudSelectionDialog(selection, onUnselect = { selection = selection - it }, onDismiss = { bulkRemoval = null }) {
+            val books = selection.values.toList()
+            bulkRemoval = null
             val binding = c.session.capture()
             // 一批完成后统一刷新，避免每本成功都触发列表与元数据请求。
             bulkBusy = true; bulkProgress = 0; expanded = false

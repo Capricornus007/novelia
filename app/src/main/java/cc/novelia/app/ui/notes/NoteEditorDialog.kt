@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.notes
 
+import cc.novelia.app.ui.components.base.AppTextField
 import cc.novelia.app.ui.components.base.AppTextButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,7 +18,7 @@ import cc.novelia.app.ui.i18n.Text
     AppAlertDialog(onDismissRequest = onDismiss, title = { Text("编辑笔记") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(note.quote, maxLines = 3, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("笔记内容") },
+            AppTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("笔记内容") },
                 supportingText = { Text(if(note.selection != null) "留空保留划线" else "留空仅保留书签") }, minLines = 3, maxLines = 6)
         }
     }, confirmButton = {

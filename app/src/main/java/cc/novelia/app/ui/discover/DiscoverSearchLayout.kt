@@ -1,6 +1,9 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package cc.novelia.app.ui.discover
 
+import cc.novelia.app.ui.theme.DefaultShapes
+import cc.novelia.app.ui.theme.appControlShape
+
 import cc.novelia.app.ui.components.base.AppTopBar
 
 import cc.novelia.app.ui.components.base.AppIconButton
@@ -39,6 +42,7 @@ import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.i18n.Text
+import cc.novelia.app.ui.theme.monochromeBorder
 
 /** 搜索始终在标题栏内编辑；离开编辑状态后显示已生效的搜索词，保留输入草稿。 */
 @Composable internal fun DiscoverSearchLayout(
@@ -77,7 +81,8 @@ import cc.novelia.app.ui.i18n.Text
                     if(editing) { focus.requestFocus(); keyboard?.show() } else onEditingChange(true)
                 }, modifier = Modifier.weight(1f).testTag("discover-search-bar")
                         .localizedSemantics { l -> stateDescription = l(if(editing) "正在编辑搜索" else "当前搜索") },
-                    shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    shape = appControlShape(DefaultShapes.extraLarge), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = monochromeBorder()) {
                     Row(Modifier.heightIn(min = 48.dp).padding(start = 12.dp, end = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Search, null, Modifier.size(20.dp))

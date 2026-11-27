@@ -157,7 +157,7 @@ internal object LibraryBackupArchive {
             require(settings.validSpeechTimer) { "备份朗读时长无效" }
             require(settings.validIndentSize) { "备份缩进格数无效" }
             require(settings.validTextReplacements) { "备份文字替换规则无效" }
-            require(settings.validReadingStatusItems) { "备份阅读底栏配置无效" }
+            require(settings.validReadingStatusItems) { "备份阅读信息栏配置无效" }
             require(settings.validToolbarTransparency) { "备份工具栏透明度无效" }
             require(settings.fontSize in 10f..ReaderSettings.MAX_FONT_SIZE && settings.lineHeight in ReaderSettings.MIN_LINE_HEIGHT..4f && settings.width in 200f..2000f &&
                 settings.engines.size == 3 && settings.engines.toSet() == setOf("sakura", "gpt", "youdao") && settings.speechRate in .1f..5f &&
@@ -170,11 +170,11 @@ internal object LibraryBackupArchive {
         val books = state.books.associateBy { it.book.ref.key }
         state.books.forEach { book ->
             require(book.book.ref.provider.isNotBlank() && book.book.ref.id.isNotBlank()) { "备份书籍标识无效" }
-            book.parentWenkuKey?.let { parent -> require(book.book.ref.isLocal && books[parent]?.book?.ref?.isWenku == true) { "分卷挂载关系无效" } }
+            book.parentWenkuKey?.let { parent -> require(book.book.ref.isLocal && books[parent]?.book?.ref?.isVolumeParent == true) { "分卷挂载关系无效" } }
             require(book.volumeOrder.distinct().size == book.volumeOrder.size && book.volumeOrder.all { books[it]?.parentWenkuKey == book.book.ref.key }) { "分卷排序索引无效" }
         }
         require(state.downloadLinks.all { it.localBook.isLocal && id.matches(it.localBook.id) &&
-            (it.sourceBook == null || (!it.sourceBook.isLocal && it.sourceBook.provider.isNotBlank() && it.sourceBook.id.isNotBlank())) }) { "下载副本关联无效" }
+            (it.sourceBook == null || (it.sourceBook.isOnline && it.sourceBook.provider.isNotBlank() && it.sourceBook.id.isNotBlank())) }) { "下载副本关联无效" }
         val expected = mutableSetOf<String>()
         state.themePresets.images.forEach { hash ->
             val path = "theme-images/$hash"
@@ -224,7 +224,9 @@ internal fun LibraryBackupManifest.keywordLibrary(): KeywordLibrary = keywordCat
     ?: KeywordLibrary.fromLegacy(keywords, addDefaults = false)
 
 internal fun localDocumentIds(state: LibraryState): Set<String> = (
-    state.books.map { it.book.ref.key } + state.positions.keys + state.readingHistory.keys + state.notes.map { it.key } + state.bookSettings.keys + state.personalGlossaries.keys + state.downloadLinks.map { it.localBook.key } + state.readingStatistics.days.values.flatMap { it.keys }
+    state.books.map { it.book.ref.key } + state.positions.keys + state.readingHistory.keys + state.notes.map { it.key } +
+        state.bookSettings.keys + state.epubTocIncludeUnlisted.keys + state.personalGlossaries.keys +
+        state.downloadLinks.map { it.localBook.key } + state.readingStatistics.days.values.flatMap { it.keys }
 ).filter { it.startsWith("local/") }.map { it.removePrefix("local/") }.toSet()
 
 internal fun LibraryState.forBackup(): LibraryState = copy(pending = emptyList(), downloads = emptyList(), syncStatus = emptyMap(), syncReplica = SyncReplica(deviceId = ""))
@@ -252,6 +254,7 @@ internal fun mergeLibraryBackup(current: LibraryState, incoming: LibraryState): 
         notes = current.notes + imported.notes.filter { note -> current.notes.none { it.id == note.id } },
         downloadLinks = (current.downloadLinks + imported.downloadLinks).distinct(),
         bookSettings = imported.bookSettings + current.bookSettings,
+        epubTocIncludeUnlisted = imported.epubTocIncludeUnlisted + current.epubTocIncludeUnlisted,
         personalGlossaries = (current.personalGlossaries.keys + imported.personalGlossaries.keys).associateWith { key -> imported.personalGlossaries[key].orEmpty() + current.personalGlossaries[key].orEmpty() },
         blockedBooks = current.blockedBooks + imported.blockedBooks, blockedTags = current.blockedTags + imported.blockedTags,
         blockedAuthors = current.blockedAuthors + imported.blockedAuthors,

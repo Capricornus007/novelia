@@ -21,20 +21,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.LibraryState
+import cc.novelia.app.data.model.SquareCornerTarget
 import cc.novelia.app.data.model.ThemePreset
 import cc.novelia.app.files.importing.sharedDocumentUris
+import cc.novelia.app.data.catalog.BookLinks
+import cc.novelia.app.sharing.readCardLink
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import cc.novelia.app.launcher.observeLauncherSplashScreen
 import cc.novelia.app.ui.about.AboutScreen
 import cc.novelia.app.ui.about.OpenSourceLicensesScreen
 import cc.novelia.app.ui.account.LoginScreen
 import cc.novelia.app.ui.account.ProfileScreen
 import cc.novelia.app.ui.book.BookScreen
+import cc.novelia.app.ui.book.localSeriesEditorDestination
 import cc.novelia.app.ui.book.EditBookScreen
 import cc.novelia.app.ui.book.GlossaryScreen
 import cc.novelia.app.ui.book.WenkuEditorScreen
@@ -56,7 +63,9 @@ import cc.novelia.app.ui.feedback.asStickerPack
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.navigation.DISCOVER_ROUTE
 import cc.novelia.app.ui.navigation.COMMUNITY_ROUTE
+import cc.novelia.app.ui.navigation.LocalRootSelectionMode
 import cc.novelia.app.ui.navigation.RootDestinationLayout
+import cc.novelia.app.ui.navigation.RootNavigationLayout
 import cc.novelia.app.ui.navigation.switchRootTab
 import cc.novelia.app.ui.navigation.ObserveClipboardLinks
 import cc.novelia.app.ui.notes.NotesScreen
@@ -77,6 +86,7 @@ import cc.novelia.app.ui.shelf.FavoriteSheet
 import cc.novelia.app.ui.shelf.HistoryScreen
 import cc.novelia.app.ui.shelf.ReadingStatisticsScreen
 import cc.novelia.app.ui.theme.AppInteractionMode
+import cc.novelia.app.ui.theme.ReaderWindowHost
 import cc.novelia.app.ui.theme.appPageEnterTransition
 import cc.novelia.app.ui.theme.appPageExitTransition
 import cc.novelia.app.ui.theme.NoveliaTheme
@@ -96,15 +106,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
 import cc.novelia.app.startup.StartupScreen
 import cc.novelia.app.ui.i18n.localizedText
 
-private data class AppAppearance(val theme: String, val amoledBlack: Boolean, val squareCorners: Boolean, val reducedMotion: Boolean, val eInk: Boolean, val eInkBooks: Set<String>,
+private data class AppAppearance(val theme: String, val amoledBlack: Boolean, val squareCorners: Boolean, val squareCornerTargets: Set<SquareCornerTarget>,
+    val reducedMotion: Boolean, val eInk: Boolean, val eInkBooks: Set<String>,
     val screenButtons: Boolean, val hideStatusBar: Boolean, val bookStatusBars: Map<String, Boolean>,
     val readerOrientation: String, val bookOrientations: Map<String, String>, val stickerPackId: String, val preset: ThemePreset?)
-private fun LibraryState.appearance() = AppAppearance(theme, amoledBlack, squareCorners, reducedMotion || reader.eInkMode, reader.eInkMode,
+
+/** 冷启动或切回前台时，返回栈可能已存在而首屏尚未恢复；此时应保留待处理的分享。 */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private suspend fun NavHostController.awaitResumedPage() {
+    currentBackStackEntryFlow.flatMapLatest { it.lifecycle.currentStateFlow }.first { it == Lifecycle.State.RESUMED }
+}
+private fun LibraryState.appearance() = AppAppearance(theme, amoledBlack, squareCorners, squareCornerTargets, reducedMotion || reader.eInkMode, reader.eInkMode,
     bookSettings.filterValues { it.eInkMode }.keys, reader.showEInkScreenButtons, reader.hideStatusBar, bookSettings.mapValues { it.value.hideStatusBar },
     reader.resolvedOrientation, bookSettings.mapValues { it.value.resolvedOrientation }, stickerPackId, themePresets.active)
 
@@ -114,6 +132,8 @@ private fun LibraryState.appearance() = AppAppearance(theme, amoledBlack, square
  * 根标签切换保存各自返回栈，详情页面则保留带不同参数的独立历史记录。
  */
 class MainActivity : ComponentActivity() {
+    private data class SharedImages(val uris: List<Uri>, val caption: String?)
+    private val incomingImages = MutableStateFlow<SharedImages?>(null)
     private val incoming = MutableStateFlow<String?>(null)
     private val incomingDocuments = MutableStateFlow<List<Uri>>(emptyList())
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,6 +146,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) receive(intent)
         else {
             incoming.value = savedInstanceState.getString("novelia.pendingLink")
+            savedInstanceState.getStringArrayList("novelia.pendingImages")?.let { images ->
+                incomingImages.value = SharedImages(images.map(Uri::parse), savedInstanceState.getString("novelia.imageCaption"))
+            }
             incomingDocuments.value = savedInstanceState.getStringArrayList("novelia.pendingDocuments").orEmpty().map(Uri::parse)
         }
         setContent {
@@ -134,19 +157,24 @@ class MainActivity : ComponentActivity() {
             ReportDrawnWhen { initialized }
             if (!initialized) {
                 val appearance by app.startupAppearance.state.collectAsStateWithLifecycle()
-                NoveliaTheme(appearance.theme, amoledBlack = appearance.amoledBlack) { StartupScreen(startup, app.startup::retry) }
+                StartupScreen(appearance, startup, app.startup::retry)
                 return@setContent
+            }
+            LaunchedEffect(app) {
+                withFrameNanos { }
+                app.onFirstContentFrame()
             }
             // 将完整书库投影成外观状态，阅读进度等频繁更新不会使整个导航容器随之刷新。
             val appearance by remember(app) { app.store.state.map { it.appearance() }.distinctUntilChanged() }
                 .collectAsStateWithLifecycle(initialValue = remember(app) { app.store.state.value.appearance() })
             val link by incoming.collectAsStateWithLifecycle()
+            val sharedImages by incomingImages.collectAsStateWithLifecycle()
             val sharedDocuments by incomingDocuments.collectAsStateWithLifecycle()
             val localStickers by remember(app) { app.stickerPacks.state.map { it.packs }.distinctUntilChanged() }
                 .collectAsStateWithLifecycle(initialValue = remember(app) { app.stickerPacks.state.value.packs })
             val stickerPacks = remember(localStickers) { StickerPacks.all + localStickers.map { it.asStickerPack() } }
-            AppInteractionMode(appearance.eInk, appearance.reducedMotion) {
-            NoveliaTheme(appearance.theme, squareCorners = appearance.squareCorners, amoledBlack = appearance.amoledBlack,
+            NoveliaTheme(appearance.theme, squareCorners = appearance.squareCorners, squareCornerTargets = appearance.squareCornerTargets,
+                amoledBlack = appearance.amoledBlack, eInk = appearance.eInk, reducedMotion = appearance.reducedMotion,
                 preset = appearance.preset, imageFile = appearance.preset?.image?.let(app.store.customThemes::imageFile)) {
                 val nav = rememberNavController(); val scope = rememberCoroutineScope(); val snackbar = remember { SnackbarHostState() }
                 val source by app.bookSources.state.collectAsStateWithLifecycle()
@@ -172,7 +200,19 @@ class MainActivity : ComponentActivity() {
                     }
                     return@CompositionLocalProvider
                 }
-                LaunchedEffect(link) { link?.let { controller.openLink(it); incoming.value = null } }
+                LaunchedEffect(link) { link?.let { nav.awaitResumedPage(); controller.openLink(it); incoming.value = null } }
+                LaunchedEffect(sharedImages) {
+                    val images = sharedImages ?: return@LaunchedEffect
+                    val target = withContext(Dispatchers.IO) {
+                        images.uris.firstNotNullOfOrNull { readCardLink(contentResolver, it) }
+                            ?: images.caption?.takeIf { BookLinks.parse(it) != null }
+                    }
+                    nav.awaitResumedPage()
+                    if (incomingImages.compareAndSet(images, null)) {
+                        if (target != null) controller.openLink(target)
+                        else controller.message("未找到作品链接，请分享带二维码的卡片或原链接")
+                    }
+                }
                 LaunchedEffect(sharedDocuments) {
                     if(sharedDocuments.isNotEmpty()) {
                         // 冷启动时 LaunchedEffect 可能先于 NavHost 安装返回栈，等待首个页面就绪。
@@ -190,31 +230,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val entry by nav.currentBackStackEntryAsState(); val route = entry?.destination?.route
-                val readingKey = "${entry?.arguments?.getString("provider")}/${entry?.arguments?.getString("id")}"
-                cc.novelia.app.ui.reader.ReadingSystemBars(reading = route?.startsWith("reader/") == true,
+                val reading = route?.startsWith("reader/") == true
+                val readingKey = if (reading) "${entry?.arguments?.getString("provider")}/${entry?.arguments?.getString("id")}" else null
+                cc.novelia.app.ui.reader.ReadingSystemBars(reading = reading,
                     hideStatusBar = appearance.bookStatusBars[readingKey] ?: appearance.hideStatusBar)
-                cc.novelia.app.ui.reader.ReaderOrientation(route?.startsWith("reader/") == true,
+                cc.novelia.app.ui.reader.ReaderOrientation(reading,
                     appearance.bookOrientations[readingKey] ?: appearance.readerOrientation)
                 ObserveDownloadCelebrations(controller, route)
-                ObserveClipboardLinks(controller, externalLinkPending = link != null || sharedDocuments.isNotEmpty())
+                ObserveClipboardLinks(controller, externalLinkPending = link != null || sharedImages != null || sharedDocuments.isNotEmpty())
                 val roots = listOf("shelf", DISCOVER_ROUTE, COMMUNITY_ROUTE, "profile")
                 fun switchTab(target: String) { nav.switchRootTab(target) }
                 var navigationBarHeight by remember { mutableStateOf(0.dp) }
                 var navigationRailWidth by remember { mutableStateOf(0.dp) }
                 var edgeToolbarExpanded by remember { mutableStateOf(false) }
-                fun reportNavigationRailWidth(root: String): (Dp) -> Unit = { width ->
-                    if(route?.startsWith(root) == true) navigationRailWidth = width
-                }
-                fun reportNavigationBarHeight(root: String): (Dp) -> Unit = { height ->
-                    if(route?.startsWith(root) == true) navigationBarHeight = height
-                }
+                var compactShelfDetail by rememberSaveable { mutableStateOf(false) }
+                var shelfSelectionMode by remember { mutableStateOf(false) }
+                val updateShelfSelection: (Boolean) -> Unit = remember { { shelfSelectionMode = it } }
+                val hideShelfNavigation = compactShelfDetail || shelfSelectionMode
                 Scaffold(modifier = Modifier.fillMaxSize().themePaper(MaterialTheme.colorScheme.background, LocalThemeWallpaper.current, anchorBars = true),
                     containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = {
                     Box(Modifier.padding(bottom = if(route in roots) navigationBarHeight else 0.dp)) {
                         StickerSnackbarHost(snackbar)
                     }
                 }) { padding ->
-                    // NavHost 的尺寸不随当前路由改变；各根页面自己持有侧栏/底栏。
                     val bottomPadding = PaddingValues(bottom = padding.calculateBottomPadding())
                     // 编辑页等二级页面也有系统导航区，延续底栏材质直到手势条。
                     if (route?.startsWith("reader/") != true && LocalThemePreset.current?.bottomBar?.enabled == true &&
@@ -229,8 +267,14 @@ class MainActivity : ComponentActivity() {
                         val travel = with(LocalDensity.current) { 24.dp.roundToPx() }
                         fun staticReader(entry: androidx.navigation.NavBackStackEntry): Boolean = entry.destination.route?.startsWith("reader/") == true &&
                             "${entry.arguments?.getString("provider")}/${entry.arguments?.getString("id")}" in appearance.eInkBooks
-                        NavHost(nav, startDestination = "shelf", modifier = Modifier.fillMaxSize()
-                            .then(if(edgeToolbarExpanded) Modifier.clearAndSetSemantics { } else Modifier), enterTransition = {
+                        RootNavigationLayout(route, ::switchTab, hideBottomNavigation = route == "shelf" && hideShelfNavigation,
+                            modifier = if(edgeToolbarExpanded) Modifier.clearAndSetSemantics { } else Modifier) { barHeight, railWidth ->
+                        SideEffect {
+                            navigationBarHeight = barHeight
+                            navigationRailWidth = railWidth
+                        }
+                        ReaderWindowHost(app.store, readingKey) { backdrop ->
+                        NavHost(nav, startDestination = "shelf", modifier = backdrop.fillMaxSize(), enterTransition = {
                             if(reducedMotion || staticReader(initialState) || staticReader(targetState)) return@NavHost EnterTransition.None
                             val from = roots.indexOf(initialState.destination.route)
                             val to = roots.indexOf(targetState.destination.route)
@@ -250,20 +294,17 @@ class MainActivity : ComponentActivity() {
                             appPageExitTransition(travel, back = true)
                         }) {
                             composable("shelf") { entry ->
-                                var compactShelfDetail by rememberSaveable { mutableStateOf(false) }
-                                RootDestinationLayout("shelf", ::switchTab, hideBottomNavigation = compactShelfDetail,
-                                    onNavigationRailWidthChanged = reportNavigationRailWidth("shelf"),
-                                    onNavigationBarHeightChanged = reportNavigationBarHeight("shelf")) {
-                                    AdaptiveLibraryScreen(controller, entry.savedStateHandle,
-                                        sharedDocuments = sharedDocuments,
-                                        onSharedDocumentsConsumed = { consumed -> incomingDocuments.value = incomingDocuments.value - consumed.toSet() },
-                                        onCompactDetailChanged = { compactShelfDetail = it })
+                                RootDestinationLayout(hideBottomNavigation = compactShelfDetail || shelfSelectionMode) {
+                                    CompositionLocalProvider(LocalRootSelectionMode provides updateShelfSelection) {
+                                        AdaptiveLibraryScreen(controller, entry.savedStateHandle,
+                                            sharedDocuments = sharedDocuments,
+                                            onSharedDocumentsConsumed = { consumed -> incomingDocuments.value = incomingDocuments.value - consumed.toSet() },
+                                            onCompactDetailChanged = { compactShelfDetail = it })
+                                    }
                                 }
                             }
                             composable(DISCOVER_ROUTE) { entry ->
-                                RootDestinationLayout("discover", ::switchTab,
-                                    onNavigationRailWidthChanged = reportNavigationRailWidth("discover"),
-                                    onNavigationBarHeightChanged = reportNavigationBarHeight("discover")) {
+                                RootDestinationLayout {
                                     DiscoverScreen(controller, entry.arguments?.getString("query").orEmpty(),
                                         initialCategory = entry.arguments?.getString("category")?.toIntOrNull())
                                 }
@@ -271,18 +312,15 @@ class MainActivity : ComponentActivity() {
                             composable("rank") { RankScreen(controller) }
                             composable("wenku-new") { WenkuEditorScreen(controller) }
                             composable(COMMUNITY_ROUTE) { entry ->
-                                RootDestinationLayout("community", ::switchTab,
-                                    onNavigationRailWidthChanged = reportNavigationRailWidth("community"),
-                                    onNavigationBarHeightChanged = reportNavigationBarHeight("community")) {
+                                RootDestinationLayout {
                                     CommunityScreen(controller, entry.arguments?.getString("category"), entry.arguments?.getString("query").orEmpty())
                                 }
                             }
                             composable("profile") {
-                                RootDestinationLayout("profile", ::switchTab,
-                                    onNavigationRailWidthChanged = reportNavigationRailWidth("profile"),
-                                    onNavigationBarHeightChanged = reportNavigationBarHeight("profile")) { ProfileScreen(controller) }
+                                RootDestinationLayout { ProfileScreen(controller) }
                             }
                             composable("book/{provider}/{id}") { BookScreen(controller, BookRef(it.arguments!!.getString("provider")!!, it.arguments!!.getString("id")!!), navigationState = it.savedStateHandle) }
+                            localSeriesEditorDestination(controller)
                             composable("reader/{provider}/{id}/{chapter}") { ReaderScreen(controller, BookRef(it.arguments!!.getString("provider")!!, it.arguments!!.getString("id")!!), it.arguments!!.getString("chapter")!!) }
                             composable("article/{id}") {
                                 val id = it.arguments!!.getString("id")!!
@@ -327,6 +365,8 @@ class MainActivity : ComponentActivity() {
                             composable("licenses") { OpenSourceLicensesScreen(controller) }
                             composable("web?url={url}") { SiteWebScreen(controller, it.arguments?.getString("url").orEmpty()) }
                         }
+                        }
+                        }
                         val readerEInk = route?.startsWith("reader/") == true && readingKey in appearance.eInkBooks
                         AppInteractionMode(appearance.eInk || readerEInk, appearance.reducedMotion || readerEInk) {
                             EdgeToolbarHost(controller, route, entry?.id,
@@ -339,18 +379,29 @@ class MainActivity : ComponentActivity() {
                 }
                 }
             }
-            }
         }
     }
     override fun onStop() { super.onStop(); (application as NoveliaApplication).persistState() }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("novelia.pendingLink", incoming.value)
+        incomingImages.value?.let {
+            outState.putStringArrayList("novelia.pendingImages", ArrayList(it.uris.map(Uri::toString)))
+            outState.putString("novelia.imageCaption", it.caption)
+        }
         outState.putStringArrayList("novelia.pendingDocuments", ArrayList(incomingDocuments.value.map(Uri::toString)))
         super.onSaveInstanceState(outState)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); receive(intent) }
     private fun receive(intent: Intent) {
         val documents = intent.sharedDocumentUris()
+        if (intent.type?.startsWith("image/", ignoreCase = true) == true &&
+            (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
+            incoming.value = null
+            incomingImages.value = SharedImages(documents.filter { it.scheme == "content" },
+                intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.take(8192)?.toString())
+            return
+        }
+        incomingImages.value = null
         if(documents.isNotEmpty()) {
             incoming.value = null
             incomingDocuments.value = (incomingDocuments.value + documents).distinct()

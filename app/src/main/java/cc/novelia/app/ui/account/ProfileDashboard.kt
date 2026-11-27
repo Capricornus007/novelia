@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Constraints
 import cc.novelia.app.data.model.Profile
 import cc.novelia.app.ui.components.base.AppLazyColumn
 import cc.novelia.app.ui.theme.LocalEInkMode
+import cc.novelia.app.ui.theme.isMonochromeTheme
 import cc.novelia.app.ui.theme.LocalAmoledBlack
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
@@ -227,7 +228,7 @@ import cc.novelia.app.ui.i18n.Icon
 
 /** 电子纸使用清晰轮廓，纯黑模式用细弱边框补足近黑卡片的边界。 */
 @Composable internal fun profileCardBorder(): BorderStroke? = when {
-    LocalEInkMode.current -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    LocalEInkMode.current || isMonochromeTheme() -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     LocalAmoledBlack.current -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f))
     else -> null
 }

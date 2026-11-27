@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -60,10 +61,10 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     onExpandedChanged: (Boolean) -> Unit,
 ) {
     val projection = remember(c.store) { c.store.state.map { state ->
-        state.edgeToolbar.normalized() to state.downloads.count { it.status in setOf("等待下载", "下载中") }
+        state.edgeToolbar.normalized() to state.downloads.count { it.active }
     }.distinctUntilChanged() }
     val initial = remember(c.store) { c.store.state.value.let {
-        it.edgeToolbar.normalized() to it.downloads.count { download -> download.status in setOf("等待下载", "下载中") }
+        it.edgeToolbar.normalized() to it.downloads.count { download -> download.active }
     } }
     val state by projection.collectAsStateWithLifecycle(initialValue = initial)
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
@@ -115,6 +116,8 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     val preferences = settings.normalized()
     val density = LocalDensity.current
     val eInk = LocalEInkMode.current
+    val border = monochromeBorder()
+    val flat = eInk || border != null
     val reduced = appReducedMotion()
     var size by remember { mutableStateOf(IntSize.Zero) }
     var expanded by remember(pageKey) { mutableStateOf(false) }
@@ -172,7 +175,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     val shift = with(density) { 24.dp.toPx() } * retreat * if(rightSide) 1 else -1
     val circleBackground = if(eInk) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
     val circleForeground = if(eInk) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onPrimary
-    val panelShape = appRoundedCornerShape(20.dp)
+    val panelShape = appPanelShape(RoundedCornerShape(20.dp))
     val navigateUpdated by rememberUpdatedState<(String) -> Unit>({ navigate(it) })
     Layout(modifier = Modifier.fillMaxSize().clipToBounds().onSizeChanged { size = it }
         .testTag("edge-toolbar-layer"), content = {
@@ -181,7 +184,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                 .clickable(enabled = open, interactionSource = remember { MutableInteractionSource() }, indication = null) { close() }
                 .clearAndSetSemantics { }.testTag("edge-toolbar-scrim"))
             Surface(shape = panelShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = if(eInk) 0.dp else 6.dp,
+                shadowElevation = if(flat) 0.dp else 6.dp, border = border,
                 modifier = Modifier.testTag("edge-toolbar-panel")
                     .then(if(open) Modifier.localizedSemantics { l -> paneTitle = l("快捷入口"); isTraversalGroup = true }
                         else Modifier.clearAndSetSemantics { })) {
@@ -245,7 +248,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                 }, contentAlignment = Alignment.Center) {
                 // 圆点是固定形状的拖动把手，直角模式也保留圆形；只移动视觉层，触控区留在屏幕内。
                 Surface(shape = CircleShape, color = circleBackground, contentColor = circleForeground,
-                    shadowElevation = if(eInk) 0.dp else 2.dp,
+                    shadowElevation = if(flat) 0.dp else 2.dp,
                     modifier = Modifier.size(32.dp).graphicsLayer { translationX = shift; alpha = dotAlpha }) {
                     Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Widgets, null, Modifier.size(18.dp)) }
                 }

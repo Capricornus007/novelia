@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package cc.novelia.app.ui.components.base
 
+import cc.novelia.app.ui.theme.DefaultShapes
+import cc.novelia.app.ui.theme.appPanelShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
@@ -37,6 +39,7 @@ import cc.novelia.app.ui.i18n.Text
     pullToRefreshEnabled: Boolean = false, refreshOnEnter: Boolean = false,
     discardContentOnError: (Exception) -> Boolean = { false },
     showRefreshIndicator: Boolean = true,
+    unavailableContent: (@Composable (loading: Boolean, retry: () -> Unit) -> Unit)? = null,
     content: @Composable (T, () -> Unit) -> Unit) {
     var refresh by remember(key) { mutableIntStateOf(0) }
     var result by remember(key) { mutableStateOf<Result<T>?>(initialResult?.let { Result.success(it) }) }
@@ -74,6 +77,7 @@ import cc.novelia.app.ui.i18n.Text
     Box(modifier.fillMaxSize().then(refreshModifier)) {
         val current = result
         when {
+            current?.isSuccess != true && unavailableContent != null -> unavailableContent(loading, retry)
             current == null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) { if(!appReducedMotion()) CircularProgressIndicator(); Text(loadingLabel, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             current.isFailure -> if(loading) { Text(loadingLabel, Modifier.align(Alignment.Center)) } else EmptyState("暂时无法加载", current.exceptionOrNull().friendlyMessage(), Icons.Outlined.CloudOff, "重试", retry, sticker = Sticker.Concerned)
             else -> {
@@ -96,7 +100,8 @@ import cc.novelia.app.ui.i18n.Text
                 }
                 refreshError?.let { error ->
                     MotionContent(error, Modifier.align(Alignment.BottomCenter).padding(12.dp)) {
-                        Snackbar(modifier = Modifier.heightIn(min = 64.dp), action = { AppTextButton(onClick = retry) { Text("重试") } }) {
+                        Snackbar(modifier = Modifier.heightIn(min = 64.dp), action = { AppTextButton(onClick = retry) { Text("重试") } },
+                            shape = appPanelShape(DefaultShapes.extraSmall)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 StickerAccent(Sticker.Concerned, error, Modifier.size(40.dp))
                                 Text("刷新未完成：${error.friendlyMessage()}", Modifier.weight(1f))

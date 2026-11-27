@@ -1,6 +1,11 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package cc.novelia.app.ui.reader
 
+import cc.novelia.app.sharing.ShareCard
+import cc.novelia.app.sharing.ShareCardDialog
+import cc.novelia.app.sharing.excerptCard
+import cc.novelia.app.sharing.paragraphCard
+
 import cc.novelia.app.ui.components.base.AppButton
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.AppOutlinedButton
@@ -42,30 +47,29 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
 import cc.novelia.app.data.catalog.providers
 import cc.novelia.app.data.chapters.ChapterOffline
 import cc.novelia.app.data.chapters.chapterFreshness
 import cc.novelia.app.data.library.nextMountedVolume
 import cc.novelia.app.data.model.BookRef
+import cc.novelia.app.data.model.EpubLinkTarget
 import cc.novelia.app.data.model.Note
 import cc.novelia.app.data.model.Position
 import cc.novelia.app.data.library.readingStatusToken
-import cc.novelia.app.data.model.ReaderBrightness
-import cc.novelia.app.data.model.activeBrightness
+import cc.novelia.app.data.model.ReaderStatusItems
+import cc.novelia.app.data.model.TocItem
 import cc.novelia.app.data.model.readingAppearance
-import cc.novelia.app.ui.theme.LocalReaderBrightness
-import cc.novelia.app.ui.theme.LocalReaderBrightnessPreview
-import cc.novelia.app.ui.theme.rememberReaderBrightness
-import cc.novelia.app.ui.theme.ApplyReaderWindowBrightness
 import cc.novelia.app.ui.theme.ReaderNightTheme
 import cc.novelia.app.ui.theme.LocalThemePreset
 import cc.novelia.app.ui.theme.LocalThemeWallpaper
@@ -96,6 +100,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -111,13 +116,9 @@ import cc.novelia.app.ui.i18n.localizedText
 @Composable fun ReaderScreen(c: AppController, ref: BookRef, chapterId: String) {
     val local by c.store.state.collectAsStateWithLifecycle()
     val settings = local.bookSettings[ref.key] ?: local.reader
-    var brightnessPreview by remember { mutableStateOf<ReaderBrightness?>(null) }
-    val brightness = rememberReaderBrightness(brightnessPreview ?: settings.activeBrightness)
     val eInk = settings.eInkMode
     val appEInk = LocalEInkMode.current || eInk
-    CompositionLocalProvider(LocalScreenPageButtons provides settings.showEInkScreenButtons,
-        LocalReaderBrightness provides brightness, LocalReaderBrightnessPreview provides { brightnessPreview = it }) {
-    ApplyReaderWindowBrightness(LocalContext.current.activityOrNull()?.window)
+    CompositionLocalProvider(LocalScreenPageButtons provides settings.showEInkScreenButtons) {
     ReaderNightTheme(settings.nightReading, eInk = appEInk) {
     AppInteractionMode(appEInk, LocalReducedMotion.current || eInk) {
         val shown = settings.readingAppearance()
@@ -212,12 +213,15 @@ import cc.novelia.app.ui.i18n.localizedText
         mutableStateOf(readerEntry?.savedStateHandle?.remove<String>("readerReturnPoint"))
     }
     val returnPoint = remember(returnPointJson) { returnPointJson?.let { runCatching { appJson.decodeFromString<ReadingReturnPoint>(it) }.getOrNull() } }
+    var seekOriginJson by rememberSaveable(ref.key, chapterId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(menu) { if(!menu) seekOriginJson = null }
     var refreshAnchor by remember(ref, chapterId) { mutableStateOf<ReadingRestoreAnchor?>(null) }
     val cacheGeneration by c.store.cacheGeneration.collectAsStateWithLifecycle()
     val bookCacheGenerations by c.store.bookCacheGenerations.collectAsStateWithLifecycle()
     val bookCacheGeneration = bookCacheGenerations[ref.key] ?: 0L
     val profile by c.session.profile.collectAsStateWithLifecycle()
     val tocState = remember(c, ref, profile, c.session.capture(), cacheGeneration) { c.readerToc(ref) }
+    val epubTocIncludeUnlisted = ref.isLocal && local.epubTocIncludeUnlisted[ref.key] == true
     val enteredCacheGeneration = remember(ref, chapterId) { c.store.cacheGeneration.value }
     val enteredBookCacheGeneration = remember(ref, chapterId) { bookCacheGeneration }
     val readingLifecycle = LocalLifecycleOwner.current
@@ -236,6 +240,16 @@ import cc.novelia.app.ui.i18n.localizedText
         if(speechPlayback?.bookKey == ref.key) ReadAloudService.follow(false)
     }
     val context = LocalContext.current; val activity = context.activityOrNull()
+    val verticalFolds = if(activity != null && settings.horizontalDualPage && settings.paginationMode == "auto") {
+        val foldUpdates = remember(activity) {
+            WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).map { layout ->
+                layout.displayFeatures.filterIsInstance<FoldingFeature>()
+                    .filter { it.orientation == FoldingFeature.Orientation.VERTICAL }
+                    .map { feature -> feature.bounds.let { IntRect(it.left, it.top, it.right, it.bottom) } }
+            }
+        }
+        foldUpdates.collectAsStateWithLifecycle(initialValue = emptyList()).value
+    } else emptyList()
     fun speechAction(action: String) {
         if(action == "stop") speechRequestPending = false
         context.startService(Intent(context, ReadAloudService::class.java).setAction(action))
@@ -267,7 +281,11 @@ import cc.novelia.app.ui.i18n.localizedText
     }
     BackHandler(preferences || (toc && !wideDirectory) || search || bookSearch) { preferences = false; toc = false; search = false; bookSearch = false }
     AsyncContent(listOf(ref, chapterId), load = { c.chapter(ref, chapterId, version > 0) }, refreshKey = version) { (chapter, cached), _ ->
-        val knownChapterCount = maxOf(local.books.firstOrNull { it.book.ref == ref }?.book?.total ?: 0,
+        val shelfEntry = remember(local.books, ref) { local.books.firstOrNull { it.book.ref == ref } }
+        val shelfBook = shelfEntry?.book
+        val bookTitle = shelfBook?.title?.takeIf(String::isNotBlank) ?: chapter.novelTitleZh?.takeIf(String::isNotBlank)
+            ?: chapter.novelTitleJp?.takeIf(String::isNotBlank) ?: local.readingHistory[ref.key]?.bookTitle.orEmpty()
+        val knownChapterCount = maxOf(shelfBook?.total ?: 0,
             local.updateSnapshots[ref.key]?.total ?: 0)
         LaunchedEffect(tocState, chapterId, knownChapterCount) {
             tocState.ensureLoaded(chapterId, knownChapterCount)
@@ -342,11 +360,16 @@ import cc.novelia.app.ui.i18n.localizedText
         }
         val position = remember(ref, chapterId) {
             val anchor = refreshAnchor
+            val epubFragment = readerEntry?.savedStateHandle?.remove<String>(READER_EPUB_FRAGMENT)
             val noteSource = readerEntry?.savedStateHandle?.remove<Int>("readerNoteSourceIndex")
             val noteAnchor = noteSource?.let { readingSourceAnchor(chapter, it) }
             val returned = readerEntry?.savedStateHandle?.remove<String>("readerRestorePosition")
                 ?.let { runCatching { appJson.decodeFromString<ReadingReturnPoint>(it).resolvedPosition(paragraphs, settings) }.getOrNull() }
-            if(noteArrivalMatch != null) Position(chapterId, noteArrivalMatch.paragraph + 1,
+            if(epubFragment != null) Position(chapterId, index = chapter.localContent?.anchors?.get(epubFragment)?.let { index ->
+                val source = readingSourceAnchor(chapter, index)
+                paragraphs.indexOfFirst { it.index >= source }.takeIf { it >= 0 }?.plus(1) ?: paragraphs.size
+            } ?: 0)
+            else if(noteArrivalMatch != null) Position(chapterId, noteArrivalMatch.paragraph + 1,
                 textOffset = noteArrivalMatch.textOffset(paragraphs[noteArrivalMatch.paragraph], settings))
             else if(noteAnchor != null) Position(chapterId,
                 paragraphs.indexOfFirst { it.index >= noteAnchor }
@@ -377,6 +400,7 @@ import cc.novelia.app.ui.i18n.localizedText
         val seekIndex = remember(paragraphs, settings.resolvedIndentSize, settings.parallel) { ChapterSeekIndex(paragraphs, settings) }
         var seekJob by remember { mutableStateOf<Job?>(null) }
         var seekGeneration by remember { mutableIntStateOf(0) }
+        var seekOriginLayout by remember { mutableStateOf<Any?>(null) }
         var seekTarget by remember { mutableStateOf<Float?>(null) }
         var seekFocused by remember { mutableStateOf(false) }
         val readingProgress by remember(scroll, eInk, settings.staticPagination, seekIndex, scrollLayouts) { derivedStateOf {
@@ -402,19 +426,26 @@ import cc.novelia.app.ui.i18n.localizedText
                     .getOrNull(firstParagraph)?.parts?.firstOrNull()?.text.orEmpty().take(800)
             }
         }
-        var selected by remember { mutableStateOf<ReadingParagraph?>(null) }
+        var selected by remember(ref, chapterId) { mutableStateOf<ReadingParagraph?>(null) }
+        var sharedQuote by remember(ref, chapterId) { mutableStateOf<ShareCard?>(null) }
+        var multiQuote by remember(ref, chapterId) { mutableStateOf<ParagraphShareStart?>(null) }
         var epubNote by remember(ref, chapterId) { mutableStateOf<String?>(null) }
         var chapterTitleOpen by remember(ref, chapterId) { mutableStateOf(false) }
         LaunchedEffect(settings.epubFootnotePopup) { if (!settings.epubFootnotePopup) epubNote = null }
-        var versions by remember { mutableStateOf<ReadingParagraph?>(null) }
-        LaunchedEffect(selected, chapter, settings.traditional, settings.textReplacements, settings.textReplacementsEnabled) {
-            versions = null
-            selected?.let { paragraph ->
-                versions = withContext(Dispatchers.Default) {
+        val selectingQuote = selected != null || multiQuote != null
+        val allVersions by key(chapter, settings.traditional, settings.textReplacements, settings.textReplacementsEnabled) {
+            produceState<List<ReadingParagraph>?>(null, selectingQuote) {
+                value = if (selectingQuote) withContext(Dispatchers.Default) {
                     val jobContext = currentCoroutineContext()
-                    paragraphVersions(chapter, paragraph.index, settings) { jobContext.ensureActive() } ?: paragraph
-                }
+                    prepareParagraphVersions(chapter, settings) { jobContext.ensureActive() }
+                } else null
             }
+        }
+        val versions = remember(allVersions, selected) { selected?.let { allVersions?.let { list -> list.versionsAt(chapter, it.index) ?: it } } }
+        fun previewExcerpt(text: String) {
+            sharedQuote = paragraphCard(ref, shelfEntry?.parentWenkuKey, chapterId, bookTitle, chapter.title, text)
+            selected = null
+            multiQuote = null
         }
         var note by remember { mutableStateOf<Note?>(null) }
         var bookmarkFeedback by remember { mutableStateOf<Job?>(null) }
@@ -463,18 +494,33 @@ import cc.novelia.app.ui.i18n.localizedText
             with(density) { (safeInsets.getLeft(this, direction) + safeInsets.getRight(this, direction)).toDp() }
         // 限制文字宽度而非手势视口，宽屏两侧留白也交给同一个列表处理拖动。
         val bodyHorizontalPadding = ((statusWidth - settings.width.dp) / 2).coerceAtLeast(0.dp) + settings.resolvedHorizontalMargin.dp
-        val statusColumns = cc.novelia.app.data.model.ReaderStatusItems.columns(statusWidth.value, density.fontScale)
-        val statusRows = cc.novelia.app.data.model.ReaderStatusItems.layout(settings.visibleReadingStatusItems, statusColumns).size
+        val statusColumns = ReaderStatusItems.columns(statusWidth.value, density.fontScale)
+        val topItems = settings.visibleTopReadingStatusItems
+        val bottomItems = settings.visibleReadingStatusItems
         // 预留空间只跟随配置、宽度和系统字体变化；时间与进度更新不会重新分页。
-        val readingStatusBarHeight = if(statusRows > 0) with(density) { 16.sp.toDp() } * statusRows + 12.dp + 4.dp * (statusRows - 1) else 0.dp
+        val topStatusHeight = density.readerBarHeight(ReaderStatusItems.layout(topItems, statusColumns).size)
+        val readingStatusBarHeight = density.readerBarHeight(ReaderStatusItems.layout(bottomItems, statusColumns).size)
         val persistentBottomHeight = readingStatusBarHeight + with(density) {
             (if(bookSpeech != null) speechControlsHeight.toDp() else 0.dp) +
                 (if(settings.showPageButtons) pageButtonsHeight.toDp() else 0.dp)
         }
         // 隐藏状态栏时正文延伸到顶部，避免屏幕缺口仍留出整条空白；
         // 保留横屏两侧和底部安全区，目录与引导控件仍避让全部系统区域。
-        val readingInsets = if(settings.hideStatusBar) safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) else safeInsets
+        val readingInsets = if(settings.hideStatusBar && topItems.isEmpty()) safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) else safeInsets
+        val bodyInsets = remember(readingInsets, topStatusHeight) {
+            if(topStatusHeight == 0.dp) readingInsets else readingInsets.add(WindowInsets(top = topStatusHeight))
+        }
         val safeTop = readingInsets.getTop(density)
+        val persistentTopPx = if(topItems.isEmpty()) 0 else bodyInsets.getTop(density)
+        fun atChapterBodyEnd(): Boolean {
+            if(paragraphs.isEmpty()) return false
+            if(settings.staticPagination) return eInk.ready && eInk.pages.isNotEmpty() && !eInk.canGoForward
+            val layout = scroll.layoutInfo
+            // 第 0 项是章标题，末段之后是按钮和留白。只检查末段是否已经读到视口内。
+            val lastParagraph = paragraphs.size
+            val item = layout.visibleItemsInfo.firstOrNull { it.index >= lastParagraph } ?: return false
+            return item.index > lastParagraph || item.offset + item.size <= layout.viewportEndOffset
+        }
         // 恢复定位或重新分页期间的中间画面不能覆盖真实进度。两种模式统一保存正文下标 + 1，
         // 因为滚动列表的第 0 项是章标题；字符偏移支持重排，像素偏移用于恢复原滚动布局。
         fun savePosition() {
@@ -492,8 +538,7 @@ import cc.novelia.app.ui.i18n.localizedText
             val saved = c.store.state.value.positions[ref.key]?.takeIf { it.chapterId == chapterId }
             // 末页可能从最后一段中间开始；应保留精确恢复锚点，
             // 另行记录读完状态，回看后再次到末页也遵循此规则。
-            val chapterCompleted = saved?.chapterCompleted == true ||
-                if(settings.staticPagination) !eInk.canGoForward else !scroll.canScrollForward
+            val chapterCompleted = saved?.chapterCompleted == true || atChapterBodyEnd()
             val next = visible.copy(chapterIndex = chapterProgress?.first ?: saved?.chapterIndex,
                 chapterCount = chapterProgress?.second ?: saved?.chapterCount,
                 paragraphCount = paragraphs.size, chapterCompleted = chapterCompleted,
@@ -508,16 +553,19 @@ import cc.novelia.app.ui.i18n.localizedText
                 lastSavedPosition = next
             }
         }
-        fun rememberReadingPlace() {
-            if(leaving || positionState.restoringAnchor || !positionState.initialAnchorRestored || (settings.staticPagination && !eInk.ready)) return
+        fun currentReadingPlace(): ReadingReturnPoint? {
+            if(leaving || positionState.restoringAnchor || !positionState.initialAnchorRestored || (settings.staticPagination && !eInk.ready)) return null
             val paragraph = if(settings.staticPagination) eInk.anchor.paragraph else (scroll.firstVisibleItemIndex - 1).coerceAtLeast(0)
             val source = if(!settings.staticPagination && scroll.firstVisibleItemIndex == 0) null else paragraphs.getOrNull(paragraph)?.index
-            val current = ReadingReturnPoint(Position(chapterId,
+            return ReadingReturnPoint(Position(chapterId,
                 index = if(settings.staticPagination) paragraph + 1 else scroll.firstVisibleItemIndex,
                 offset = if(settings.staticPagination) 0 else scroll.firstVisibleItemScrollOffset,
                 title = chapter.title, textOffset = if(settings.staticPagination) eInk.anchor.textOffset else positionLayout.scrollTextOffset(source),
                 sourceParagraph = source, anchorSource = WebDavProjection.anchorSource(settings),
                 anchorTextHash = if(source == null) null else paragraphHash(paragraphs.getOrNull(paragraph))), source)
+        }
+        fun rememberReadingPlace() {
+            val current = currentReadingPlace() ?: return
             returnPointJson = appJson.encodeToString(retainReadingReturnPoint(returnPoint, current))
         }
         val onChapterLoaded by rememberUpdatedState<(ReaderChapterTarget, AppController.ReaderHandoff) -> Unit>({ target, loaded ->
@@ -539,6 +587,7 @@ import cc.novelia.app.ui.i18n.localizedText
                 if(target.returnPoint != null) set("readerRestorePosition", appJson.encodeToString(target.returnPoint))
                 else returnPointJson?.let { set("readerReturnPoint", it) }
                 if(target.startAtEnd) set("readerStartAtEnd", true)
+                target.epubFragment?.let { set(READER_EPUB_FRAGMENT, it) }
                 target.searchMatch?.let { match ->
                     set("readerSearchParagraph", match.paragraph)
                     set("readerSearchPart", match.part)
@@ -565,7 +614,9 @@ import cc.novelia.app.ui.i18n.localizedText
             readingLifecycle.lifecycle.addObserver(observer)
             onDispose { readingLifecycle.lifecycle.removeObserver(observer) }
         }
-        val contentPanelsClosed = !preferences && !editingTapZones && !search && (!toc || wideDirectory) && !autoReadSheet && !replacementsSheet && !bookSearch && !nextVolumePrompt && !chapterTitleOpen && selected == null && note == null
+        val contentPanelsClosed = !preferences && !editingTapZones && !search && (!toc || wideDirectory) &&
+            !autoReadSheet && !replacementsSheet && !bookSearch && !nextVolumePrompt && !chapterTitleOpen &&
+            selected == null && multiQuote == null && sharedQuote == null && note == null
         val panelsClosed = contentPanelsClosed && !speechSheet && epubNote == null
         val showTapTutorial = settings.tapPageTurn && !local.readerTapTutorialSeen && panelsClosed && !leaving &&
             !chapterLoad.loading && chapterLoad.error == null && positionState.initialAnchorRestored && !positionState.restoringAnchor && seekTarget == null &&
@@ -573,38 +624,82 @@ import cc.novelia.app.ui.i18n.localizedText
         val tapOverlayVisible = editingTapZones || showTapTutorial
         cc.novelia.app.ui.toolbar.ReportEdgeToolbarReaderState(readerEntry?.id, menu,
             blocked = !panelsClosed || showTapTutorial || leaving || !positionState.initialAnchorRestored,
-            top = if(menu) topOverlayHeight else 0, bottom = bottomOverlayHeight)
+            top = persistentTopPx + (if(menu) topOverlayHeight else 0), bottom = bottomOverlayHeight)
         val volumeKeysActive = panelsClosed && !showTapTutorial
+        val hasScrollItems by remember(scroll) { derivedStateOf { scroll.layoutInfo.totalItemsCount > 0 } }
         val readingActivityEligible = panelsClosed && !showTapTutorial && !leaving && !chapterLoad.loading && chapterLoad.error == null &&
             positionState.initialAnchorRestored && !positionState.restoringAnchor && positionState.pendingScrollRestore == null &&
             positionState.previousLayoutGeneration === layoutGeneration && seekTarget == null &&
-            (if(settings.staticPagination) eInk.ready && eInk.pages.isNotEmpty() else scroll.layoutInfo.totalItemsCount > 0) && c.nav.currentBackStackEntry == readerEntry
+            (if(settings.staticPagination) eInk.ready && eInk.pages.isNotEmpty() else hasScrollItems) && c.nav.currentBackStackEntry == readerEntry
         val completeStatusCatalog = chapterProgress != null && !tocState.loading && tocState.error == null &&
             chapterProgress.second >= knownChapterCount
-        val recordReadingStatusInteraction = rememberReaderReadingStatus(c, ref, chapterId, local.readingStatusToken(ref),
+        val readingStatusPosition = remember(chapterId, chapterProgress, paragraphs.size) {
+            Position(chapterId, chapterIndex = chapterProgress?.first, chapterCount = chapterProgress?.second,
+                paragraphCount = paragraphs.size)
+        }
+        val recordReadingStatus = rememberReaderReadingStatus(c, ref, chapterId, local.readingStatusToken(ref),
             readingActivityEligible, completeStatusCatalog,
-            position = { savePosition(); c.store.state.value.positions[ref.key]?.takeIf { it.chapterId == chapterId } },
-            atChapterEnd = { chapter.nextId == null && if(settings.staticPagination) !eInk.canGoForward else !scroll.canScrollForward })
-        val recordReadingTimeInteraction = rememberReaderReadingTime(c, ref.key,
-            local.books.firstOrNull { it.book.ref == ref }?.book?.title ?: chapter.novelTitleZh?.takeIf(String::isNotBlank) ?: chapter.novelTitleJp.orEmpty(),
+            position = readingStatusPosition, atChapterEnd = { chapter.nextId == null && atChapterBodyEnd() })
+        val recordReadingTimeInteraction = rememberReaderReadingTime(c, ref.key, bookTitle,
             local.readingStatistics.revision,
             eligible = local.readingStatistics.enabled && !local.historyPaused && panelsClosed && !showTapTutorial && !leaving &&
                 !chapterLoad.loading && chapterLoad.error == null && positionState.initialAnchorRestored && !positionState.restoringAnchor &&
                 seekTarget == null && (!settings.staticPagination || eInk.ready) && c.nav.currentBackStackEntry == readerEntry,
             automatic = autoReading || (speechPlayback?.bookKey == ref.key && speechPlayback?.playing == true))
-        fun recordReadingInteraction() { recordReadingTimeInteraction(); recordReadingStatusInteraction() }
+        fun recordReadingInteraction() { recordReadingTimeInteraction(); recordReadingStatus(false) }
+        fun leaveReader(destination: () -> Unit) {
+            if(leaving) return
+            recordReadingStatus(true)
+            seekGeneration++; seekJob?.cancel(); seekTarget = null; chapterLoad.cancel()
+            savePosition(); leaving = true
+            destination()
+        }
+        fun promptNextVolume() {
+            recordReadingStatus(true)
+            nextVolumePrompt = true
+        }
         LaunchedEffect(volumeKeysActive) { if(volumeKeysActive) runCatching { focus.requestFocus() } }
         fun openChapter(id: String, startAtEnd: Boolean = false, match: ReadingTextMatch? = null, inline: Boolean = false,
-            restore: ReadingReturnPoint? = null, followingSpeech: Boolean = false, automatic: Boolean = false) {
+            restore: ReadingReturnPoint? = null, followingSpeech: Boolean = false, automatic: Boolean = false, epubFragment: String? = null) {
             if(leaving || id == chapterId) return
             if(!followingSpeech && !automatic) pauseReadingAutomation()
             seekGeneration++; seekJob?.cancel(); seekTarget = null
             inlineChapterLoad = inline
-            chapterLoad.request(ReaderChapterTarget(id, startAtEnd, match, restore, automatic))
+            chapterLoad.request(ReaderChapterTarget(id, startAtEnd, match, restore, automatic, epubFragment))
         }
-        fun returnToReadingPlace() {
+        fun openEpubTarget(target: EpubLinkTarget) {
+            if(!ref.isLocal || leaving || chapterLoad.loading || positionState.restoringAnchor) return
+            if(tocState.toc?.none { it.chapterId == target.chapterId } == true) return
+            rememberReadingPlace()
+            if(target.chapterId != chapterId) {
+                openChapter(target.chapterId, epubFragment = target.fragment.orEmpty())
+                return
+            }
             pauseReadingAutomation()
-            val target = returnPoint ?: return
+            val source = chapter.localContent?.anchors?.get(target.fragment)?.let { readingSourceAnchor(chapter, it) }
+            val index = source?.let { anchor -> paragraphs.indexOfFirst { it.index >= anchor }.takeIf { it >= 0 } }
+            scope.launch {
+                if(settings.staticPagination) eInk.find(index ?: 0, 0, source)
+                else scroll.scrollToItem(index?.plus(1) ?: 0)
+                savePosition()
+            }
+        }
+        fun openEpubLink(href: String) {
+            chapter.localContent?.links?.get(href)?.let(::openEpubTarget)
+        }
+        fun openTocEntry(item: TocItem) {
+            val id = item.chapterId ?: return
+            val fragment = item.epubFragment
+            if(fragment != null) openEpubTarget(EpubLinkTarget(id, fragment))
+            else if(id != chapterId) {
+                rememberReadingPlace()
+                openChapter(id)
+            }
+        }
+        val tocSourceParagraph = if(ref.isLocal) paragraphs.getOrNull(firstParagraph)?.index else null
+        fun returnToReadingPlace(target: ReadingReturnPoint?, fromSeek: Boolean = false) {
+            if(target == null) return
+            pauseReadingAutomation()
             searchGeneration++; searchJob?.cancel(); finding = false; activeMatch = null
             search = false; bookSearch = false; toc = false; focusManager.clearFocus()
             if(target.position.chapterId != chapterId) {
@@ -620,15 +715,17 @@ import cc.novelia.app.ui.i18n.localizedText
                     val paragraphIndex = (resolved.index - 1).coerceAtLeast(0)
                     if(settings.staticPagination) eInk.find(paragraphIndex, resolved.textOffset, target.sourceIndex)
                     else {
-                        scroll.scrollToItem(resolved.index, resolved.offset)
+                        val sameSeekLayout = fromSeek && seekOriginLayout === layoutGeneration
+                        scroll.scrollToItem(resolved.index, if(sameSeekLayout) target.position.offset else resolved.offset)
                         val paragraph = paragraphs.getOrNull(paragraphIndex)
-                        if(resolved.index > 0 && resolved.textOffset > 0 && paragraph != null && paragraph.imageUrl == null && paragraph.localImageId == null) {
+                        if(!sameSeekLayout && resolved.index > 0 && resolved.textOffset > 0 && paragraph != null && paragraph.imageUrl == null && paragraph.localImageId == null) {
                             val layout = snapshotFlow { scrollLayouts[paragraph.index] }.first { it != null && it.parts.size == paragraph.parts.size }!!
                             scroll.scrollToItem(resolved.index, layout.scrollOffsetAt(resolved.textOffset))
                         }
                         positionState.restoredScrollAnchor = RestoredScrollAnchor(layoutGeneration, resolved.index, scroll.firstVisibleItemScrollOffset, resolved.textOffset)
                     }
-                    returnPointJson = null
+                    seekOriginJson = null
+                    if(!fromSeek) returnPointJson = null
                 } finally { positionState.restoringAnchor = false }
                 savePosition()
             }
@@ -673,7 +770,7 @@ import cc.novelia.app.ui.i18n.localizedText
             seekGeneration++; seekJob?.cancel(); seekTarget = null
             if(settings.staticPagination) {
                 if(!eInk.ready) return
-                if(direction > 0 && !eInk.canGoForward && eInk.pages.isNotEmpty()) { if(chapter.nextId != null) openChapter(chapter.nextId) else if(nextVolume != null) nextVolumePrompt = true }
+                if(direction > 0 && !eInk.canGoForward && eInk.pages.isNotEmpty()) { if(chapter.nextId != null) openChapter(chapter.nextId) else if(nextVolume != null) promptNextVolume() }
                 else if(direction < 0 && !eInk.canGoBack && eInk.pages.isNotEmpty()) chapter.prevId?.let { id ->
                     // 从章首向前翻页时，落在上一章末页。
                     openChapter(id, startAtEnd = true)
@@ -689,6 +786,11 @@ import cc.novelia.app.ui.i18n.localizedText
             pauseReadingAutomation()
             if(leaving || chapterLoad.loading || positionState.restoringAnchor || !positionState.initialAnchorRestored ||
                 (settings.staticPagination && !eInk.ready)) return
+            if(seekOriginJson == null) {
+                val origin = currentReadingPlace() ?: return
+                seekOriginJson = appJson.encodeToString(origin)
+                seekOriginLayout = layoutGeneration
+            }
             val generation = ++seekGeneration
             seekJob?.cancel()
             chapterPull.cancel()
@@ -712,7 +814,7 @@ import cc.novelia.app.ui.i18n.localizedText
             if(markSearch) activeMatch = match
             if(settings.staticPagination) { eInk.find(match.paragraph, textOffset); savePosition() }
             else {
-                val overlay = if(menu) (topOverlayHeight - safeTop).coerceAtLeast(0) else 0
+                val overlay = if(menu) (topOverlayHeight - (if(topItems.isEmpty()) safeTop else 0)).coerceAtLeast(0) else 0
                 scroll.revealReadingLine(match.paragraph + 1, textOffset, paragraph.parts.size,
                     animate = !markSearch && !reducedMotion, overlay = overlay) { scrollLayouts[paragraph.index] }
                 savePosition()
@@ -746,7 +848,7 @@ import cc.novelia.app.ui.i18n.localizedText
                     if(chapter.nextId != null) openChapter(chapter.nextId, automatic = true)
                     else {
                         autoReading = false
-                        if(nextVolume != null) nextVolumePrompt = true else c.message("已到末章，自动阅读已暂停")
+                        if(nextVolume != null) promptNextVolume() else c.message("已到末章，自动阅读已暂停")
                     }
                     return@LaunchedEffect
                 }
@@ -776,9 +878,12 @@ import cc.novelia.app.ui.i18n.localizedText
                         findReadingTextMatches(paragraphs, term) { jobContext.ensureActive() }
                     }
                     if(query.trim() != term) return@launch
-                    chapterMatches = matches; matchedQuery = term
-                    if(matches.isEmpty()) { activeMatch = null; c.message("没有找到匹配文字") }
-                    else {
+                    chapterMatches = matches
+                    matchedQuery = term
+                    if(matches.isEmpty()) {
+                        activeMatch = null
+                        c.message("没有找到匹配文字")
+                    } else {
                         val offset = if(settings.staticPagination) eInk.textOffset else positionLayout.scrollTextOffset(paragraphs.getOrNull(firstParagraph)?.index)
                         val visibleParagraph = if(settings.staticPagination) eInk.paragraph else firstParagraph
                         val next = nextReadingMatchIndex(matches, activeMatch, direction, visibleParagraph, offset) { match -> match.textOffset(paragraphs[match.paragraph], settings) }
@@ -790,7 +895,7 @@ import cc.novelia.app.ui.i18n.localizedText
         }
         BackHandler(panelsClosed && !showTapTutorial) {
             if(chapterLoad.loading || chapterLoad.error != null) chapterLoad.cancel()
-            else if(!leaving) { seekGeneration++; seekJob?.cancel(); seekTarget = null; savePosition(); leaving = true; c.back() }
+            else leaveReader(c::back)
         }
         ReaderPositionEffects(positionLayout, ref, chapterId, chapterProgress) { savePosition() }
         var arrivalApplied by remember { mutableStateOf(false) }
@@ -821,13 +926,14 @@ import cc.novelia.app.ui.i18n.localizedText
                 contentColor = MaterialTheme.colorScheme.onSurface) {
                 Column {
                 AppTextButton(onClick = { setWideToc(false) }, modifier = Modifier.align(Alignment.End).testTag("reader-hide-wide-toc")) { Text("收起目录") }
-                ReaderTocPane(c, ref, tocState, { scope.launch { tocState.ensureLoaded(chapterId, knownChapterCount, refresh = true) } }, chapterId, tocScroll, tocQuery, { tocQuery = it }, tocReversed, { tocReversed = it }, tocLocateRequest, { tocLocateRequest = 0; tocLocated = true }, { if(it != chapterId) rememberReadingPlace(); openChapter(it) })
+                ReaderTocPane(c, ref, tocState, { scope.launch { tocState.ensureLoaded(chapterId, knownChapterCount, refresh = true) } }, chapterId, tocScroll, tocQuery, { tocQuery = it }, tocReversed, { tocReversed = it }, tocLocateRequest, { tocLocateRequest = 0; tocLocated = true }, ::openTocEntry,
+                    includeUnlisted = epubTocIncludeUnlisted, sourceParagraph = tocSourceParagraph, anchors = chapter.localContent?.anchors.orEmpty())
                 }
             }
             VerticalDivider(Modifier.fillMaxHeight())
         }
         Box(Modifier.weight(1f).fillMaxHeight().background(background).focusRequester(focus).onPreviewKeyEvent { event ->
-            val direction = readerKeyDirection(event.nativeKeyEvent.keyCode, settings.volumeKeys)
+            val direction = readerKeyDirection(event.nativeKeyEvent.keyCode, settings.volumeKeys, settings.pageTurnAxis)
             if(volumeKeysActive && !seekFocused && direction != 0) {
                 if(event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) page(direction)
                 true
@@ -838,7 +944,8 @@ import cc.novelia.app.ui.i18n.localizedText
             // 不得给正文布局增加内边距或尺寸约束。
             val bodyInputEnabled = volumeKeysActive && !leaving && !chapterLoad.loading && !positionState.restoringAnchor && positionState.initialAnchorRestored && seekTarget == null
             val openToc: () -> Unit = { if(wideDirectory) { setWideToc(true); tocQuery = ""; tocLocateRequest++ } else toc = true }
-            val tapNavigation = rememberReaderTapNavigation(settings.tapPageTurn, bodyInputEnabled, { menu = !menu }, { page(it) }, settings.resolvedTapZoneMap, openToc)
+            val tapNavigation = rememberReaderTapNavigation(settings.tapPageTurn, bodyInputEnabled, { menu = !menu }, { page(it) },
+                settings.resolvedTapZoneMap, openToc, showFeedback = settings.tapPageTurnFeedbackEnabled(eInkInteraction))
             val chapterEnd: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth().graphicsLayer { alpha = if(tapOverlayVisible) 0f else 1f }, horizontalAlignment = Alignment.CenterHorizontally) {
                     HorizontalDivider(Modifier.padding(vertical = 24.dp)); Text("本章完", color = foreground.copy(alpha = .65f)); Spacer(Modifier.height(20.dp))
@@ -846,14 +953,9 @@ import cc.novelia.app.ui.i18n.localizedText
                         inlineChapterLoad && chapterLoad.loading, foreground, Modifier.padding(bottom = 8.dp))
                     if(settings.showScrollPageButtons) {
                         if(chapter.nextId != null) AppButton(onClick = { openChapter(chapter.nextId, inline = true) }, modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving && !chapterLoad.loading) { Text("阅读下一章") }
-                        else if(nextVolume != null) { Text("下一分卷：${nextVolume.book.title}", color = foreground, modifier = Modifier.padding(bottom = 12.dp)); AppButton(onClick = { nextVolumePrompt = true }, modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving) { Text("阅读下一分卷") } }
-                        else AppOutlinedButton(onClick = {
-                            if(!leaving) {
-                                seekGeneration++; seekJob?.cancel(); seekTarget = null; chapterLoad.cancel()
-                                savePosition(); leaving = true
-                                c.returnToBookContents(ref)
-                            }
-                        }, modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving) { Text("返回目录") }
+                        else if(nextVolume != null) { Text("下一分卷：${nextVolume.book.title}", color = foreground, modifier = Modifier.padding(bottom = 12.dp)); AppButton(onClick = ::promptNextVolume, modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving) { Text("阅读下一分卷") } }
+                        else AppOutlinedButton(onClick = { leaveReader { c.returnToBookContents(ref, chapterId) } },
+                            modifier = Modifier.heightIn(min = 48.dp), enabled = !leaving) { Text("返回目录") }
                     }
                     // 章末留白让同一提示句位于控件上方，不改变正文视口或分页。
                     Spacer(Modifier.height(with(density) { (bottomOverlayHeight - readingInsets.getBottom(density)).coerceAtLeast(0).toDp() }
@@ -862,7 +964,7 @@ import cc.novelia.app.ui.i18n.localizedText
             }
             if(settings.staticPagination) {
                 val bodyModifier = Modifier.testTag("reader-page").then(readerInteractionModifier { recordReadingInteraction(); pauseReadingAutomation() })
-                    .align(Alignment.TopCenter).fillMaxHeight().windowInsetsPadding(readingInsets)
+                    .align(Alignment.TopCenter).fillMaxHeight().windowInsetsPadding(bodyInsets)
                     .padding(bottom = persistentBottomHeight)
                     .fillMaxWidth()
                 val imageOf: (ReadingParagraph) -> Any? = { it.imageUrl ?: it.localImageId?.takeIf { ref.isLocal }?.let { id -> c.store.documentImage(ref.id, id) } }
@@ -872,7 +974,7 @@ import cc.novelia.app.ui.i18n.localizedText
                     background = background, foreground = foreground, activeMatch = if(search) activeMatch else spokenMatch ?: activeMatch, annotations = annotations,
                     highlightLayers = highlightLayers,
                     interactionEnabled = bodyInputEnabled, contentPadding = PaddingValues(horizontal = settings.resolvedHorizontalMargin.dp, vertical = settings.resolvedVerticalMargin.dp), onNavigate = openToc,
-                    onNote = { pauseReadingAutomation(); epubNote = it }, chapterTitle = chapter.title,
+                    onNote = { pauseReadingAutomation(); epubNote = it }, chapterTitle = chapter.title, onLink = ::openEpubLink,
                     onSavePosition = { savePosition() }, chapterPull = chapterPull,
                     onNextChapter = chapter.nextId?.let { id -> { openChapter(id, inline = true) } }, chapterEnd = chapterEnd)
                 else EInkPage(paragraphs, settings, fixedPager, bodyModifier,
@@ -881,10 +983,11 @@ import cc.novelia.app.ui.i18n.localizedText
                 background = background, foreground = foreground, activeMatch = if(search) activeMatch else spokenMatch ?: activeMatch, annotations = annotations,
                 highlightLayers = highlightLayers,
                 interactionEnabled = bodyInputEnabled, contentPadding = PaddingValues(horizontal = settings.resolvedHorizontalMargin.dp, vertical = settings.resolvedVerticalMargin.dp), onNavigate = openToc,
-                onNote = { pauseReadingAutomation(); epubNote = it }, chapterTitle = chapter.title, pageColumns = if(dualPage) 2 else 1)
+                onNote = { pauseReadingAutomation(); epubNote = it }, chapterTitle = chapter.title, onLink = ::openEpubLink,
+                pageColumns = if(dualPage) 2 else 1, verticalFolds = verticalFolds)
             } else LazyColumn(state = scroll, overscrollEffect = null, modifier = Modifier.testTag("reader-scroll")
                 .then(readerInteractionModifier { recordReadingInteraction(); pauseReadingAutomation() }).align(Alignment.TopCenter).fillMaxHeight()
-                .windowInsetsPadding(readingInsets).padding(bottom = persistentBottomHeight).fillMaxWidth()
+                .windowInsetsPadding(bodyInsets).padding(bottom = persistentBottomHeight).fillMaxWidth()
                 .onSizeChanged { size ->
                     if(positionState.viewportWidth != 0 && positionState.viewportWidth != size.width && scroll.firstVisibleItemIndex > 0)
                         positionState.pendingScrollRestore = ReadingRestoreAnchor(positionState.scrollAnchor.first, positionState.scrollAnchor.third, positionState.scrollAnchor.second)
@@ -925,10 +1028,11 @@ import cc.novelia.app.ui.i18n.localizedText
                     val image = remember(ref, paragraph.imageUrl, paragraph.localImageId) {
                         paragraph.imageUrl ?: paragraph.localImageId?.takeIf { ref.isLocal }?.let { c.store.documentImage(ref.id, it) }
                     }
-                    if(image != null) ReaderIllustration(image, foreground, tapNavigation::click)
+                    if(image != null) ReaderIllustration(image, foreground, paragraph.imageDescription, onToggleMenu = tapNavigation::click)
                     else ReaderTextParagraph(paragraph, settings, layoutGeneration, foreground, tapNavigation::click, { selected = paragraph }, (if(search) activeMatch else spokenMatch ?: activeMatch)?.takeIf { it.paragraph == paragraphIndex }, fontFamily = readerFont.family,
                         annotations = annotations.filter { it.paragraph == paragraphIndex },
                         onNote = { if (bodyInputEnabled) { tapNavigation.cancel(); pauseReadingAutomation(); epubNote = it } },
+                        onLink = { if(bodyInputEnabled) { tapNavigation.cancel(); openEpubLink(it) } },
                         highlightLayers = highlightLayers.filter { it.match.paragraph == paragraphIndex }) { part, lines ->
                         val existing = scrollLayouts[paragraph.index] ?: ParagraphScrollLayout()
                         if(existing.parts[part] != lines) scrollLayouts[paragraph.index] = existing.copy(parts = existing.parts + (part to lines))
@@ -939,19 +1043,30 @@ import cc.novelia.app.ui.i18n.localizedText
             // 分区配置和教程只叠在正文上；暂时移除工具栏、翻页、朗读和进度浮层。
             // 保留已测得的高度，避免进出配置时改变正文视口或章末留白。
             if(!tapOverlayVisible) {
+            val barState = ReaderBarState(bookTitle.ifBlank { "未命名作品" }, chapter.title, seekTarget ?: readingProgress,
+                eInk.ready, eInk.pages.size, eInk.pageIndex, eInk.visiblePageCount)
+            val devices = rememberReaderBarDevices(topItems + bottomItems)
+            val showChapterTitle = { pauseReadingAutomation(); chapterTitleOpen = true }
+            Column(Modifier.align(Alignment.TopCenter)) {
+            if(topItems.isNotEmpty()) ReaderReadingStatusBar(barState, settings, statusColumns, foreground,
+                Modifier.fillMaxWidth().background(toolbarBackground)
+                    .windowInsetsPadding(readingInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).height(topStatusHeight),
+                top = true, devices = devices, onChapterTitle = showChapterTitle)
             ReaderTopToolbar(
                 state = ReaderTopToolbarState(chapter.title, ref.isLocal, leaving, translationUpdate != null,
                     returnPoint != null, !leaving && !chapterLoad.loading && !positionState.restoringAnchor && positionState.initialAnchorRestored, speechStatus),
                 search = ReaderChapterSearchState(search, query, finding, chapterMatches.indexOf(activeMatch), chapterMatches.size),
                 menu = menu, reducedMotion = reducedMotion, toolbarBackground = toolbarBackground, foreground = foreground,
-                modifier = Modifier.align(Alignment.TopCenter), onHeightChanged = { topOverlayHeight = it },
-                onBack = { if(!leaving) { seekGeneration++; seekJob?.cancel(); seekTarget = null; chapterLoad.cancel(); savePosition(); leaving = true; c.back() } },
+                modifier = if(topItems.isEmpty()) Modifier else Modifier.consumeWindowInsets(readingInsets.only(WindowInsetsSides.Top)),
+                onHeightChanged = { topOverlayHeight = it },
+                onBack = { leaveReader(c::back) },
                 onRefresh = { refreshChapter() }, onToggleSearch = { if(search) focusManager.clearFocus(); search = !search },
                 onSpeech = { autoReading = false; speechSheet = true },
-                onAutoRead = { autoReading = false; autoReadSheet = true }, onReturnToReading = { returnToReadingPlace() },
+                onAutoRead = { autoReading = false; autoReadSheet = true }, onReturnToReading = { returnToReadingPlace(returnPoint) },
                 onQueryChange = { searchGeneration++; searchJob?.cancel(); finding = false; query = it; activeMatch = null; chapterMatches = emptyList(); matchedQuery = "" },
                 onFind = { findNext(it) }, onBookSearch = { focusManager.clearFocus(); bookSearch = true },
             )
+            }
             ReaderBottomToolbar(
                 state = ReaderBottomToolbarState(
                     previousPageEnabled = if(settings.staticPagination) eInk.ready && (eInk.canGoBack || (eInk.pages.isNotEmpty() && chapter.prevId != null)) else scroll.canScrollBackward,
@@ -963,15 +1078,17 @@ import cc.novelia.app.ui.i18n.localizedText
                     nextIsVolume = chapter.nextId == null && nextVolume != null,
                     bookmarkEnabled = paragraphs.isNotEmpty(),
                     bookmarked = local.notes.any { it.bookmarked && it.key == ref.key && it.chapterId == chapterId && it.paragraph == paragraphs.getOrNull(firstParagraph)?.index },
-                    progress = seekTarget ?: readingProgress, pageReady = eInk.ready, pageCount = eInk.pages.size,
-                    pageIndex = eInk.pageIndex, visiblePageCount = eInk.visiblePageCount, chapterTitle = chapter.title, wide = wideDirectory, cached = cached,
+                    reading = barState, wide = wideDirectory, cached = cached,
                 ),
                 settings = settings, menu = menu, reducedMotion = reducedMotion, toolbarBackground = toolbarBackground,
-                foreground = foreground, readingStatusBarHeight = readingStatusBarHeight, statusColumns = statusColumns, modifier = Modifier.align(Alignment.BottomCenter),
-                onChapterTitle = { pauseReadingAutomation(); chapterTitleOpen = true },
+                foreground = foreground, readingStatusBarHeight = readingStatusBarHeight, statusColumns = statusColumns, devices = devices, modifier = Modifier.align(Alignment.BottomCenter),
+                onChapterTitle = showChapterTitle,
                 onHeightChanged = { bottomOverlayHeight = it }, onPage = { page(it) }, onSeek = { seekChapter(it) },
+                onUndoSeek = seekOriginJson?.let { origin ->
+                    { returnToReadingPlace(appJson.decodeFromString<ReadingReturnPoint>(origin), fromSeek = true) }
+                },
                 onSeekFocusChanged = { seekFocused = it }, onPreviousChapter = { chapter.prevId?.let { openChapter(it) } },
-                onNextChapter = { if(chapter.nextId != null) openChapter(chapter.nextId) else nextVolumePrompt = true },
+                onNextChapter = { if(chapter.nextId != null) openChapter(chapter.nextId) else promptNextVolume() },
                 onToc = { if(wideDirectory) { setWideToc(!settings.showWideToc); if(!settings.showWideToc) tocLocateRequest++ } else toc = true },
                 onBookmark = { paragraphs.getOrNull(firstParagraph)?.let { saveBookmark(it) } }, onPreferences = { preferences = true },
                 onSpeechHeightChanged = { speechControlsHeight = it },
@@ -985,7 +1102,7 @@ import cc.novelia.app.ui.i18n.localizedText
                         modifier = Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal)))
                 } },
             )
-            if(autoReading) Surface(Modifier.align(Alignment.TopEnd).windowInsetsPadding(readingInsets).padding(12.dp)
+            if(autoReading) Surface(Modifier.align(Alignment.TopEnd).windowInsetsPadding(bodyInsets).padding(12.dp)
                 .testTag("reader-auto-reading").clickable { autoReading = false },
                 color = toolbarBackground.copy(alpha = 1f), contentColor = foreground, shape = MaterialTheme.shapes.small) {
                 Text("自动阅读中 · 点按暂停", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium)
@@ -1009,20 +1126,21 @@ import cc.novelia.app.ui.i18n.localizedText
             }
             }
             if(showTapTutorial) ReaderTapTutorial(settings.staticPagination, settings.eInkMode || eInkInteraction,
-                readingInsets, persistentBottomHeight, Modifier.matchParentSize(), map = settings.resolvedTapZoneMap) {
+                bodyInsets, persistentBottomHeight, Modifier.matchParentSize(), map = settings.resolvedTapZoneMap) {
                 c.store.update { it.copy(readerTapTutorialSeen = true) }
             }
             if(editingTapZones) ReaderTapZoneEditor(settings.resolvedTapZoneMap, onSave = { map ->
                 c.store.update { current ->
-                    val value = (current.bookSettings[ref.key] ?: current.reader).copy(tapZoneMap = ReaderTapZoneMap.encode(map))
+                    val value = (current.bookSettings[ref.key] ?: current.reader).withTapZoneMap(map)
                     if(current.bookSettings.containsKey(ref.key)) current.copy(bookSettings = current.bookSettings + (ref.key to value))
                     else current.copy(reader = value)
                 }
                 editingTapZones = false
             }, onDismiss = { editingTapZones = false },
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxHeight().windowInsetsPadding(readingInsets)
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxHeight().windowInsetsPadding(bodyInsets)
                     .padding(bottom = persistentBottomHeight).fillMaxWidth(),
-                staticPagination = settings.staticPagination, eInk = settings.eInkMode || eInkInteraction)
+                staticPagination = settings.staticPagination, eInk = settings.eInkMode || eInkInteraction,
+                defaultMap = settings.defaultTapZoneMap)
         }
         }
         }
@@ -1030,7 +1148,7 @@ import cc.novelia.app.ui.i18n.localizedText
             chapterTitleOpen = false
             if(wideDirectory) { setWideToc(true); tocLocateRequest++ } else toc = true
         })
-        if(nextVolumePrompt && nextVolume != null) AppAlertDialog(onDismissRequest = { nextVolumePrompt = false }, title = { Text("本卷已读完") }, text = { Column { Text("按书架中的分卷顺序接续：${nextVolume.book.title}"); volumeError?.let { Text(it, color = MaterialTheme.colorScheme.error) } } }, confirmButton = { AppTextButton(onClick = { openNextVolume() }, enabled = !openingVolume) { Text(if(openingVolume) "正在打开…" else "阅读下一分卷") } }, dismissButton = { AppTextButton(onClick = { nextVolumePrompt = false }) { Text("稍后") } })
+        if(nextVolumePrompt && nextVolume != null) AppAlertDialog(onDismissRequest = { nextVolumePrompt = false }, title = { Text("切换分卷") }, text = { Column { Text("按书架中的分卷顺序接续：${nextVolume.book.title}"); volumeError?.let { Text(it, color = MaterialTheme.colorScheme.error) } } }, confirmButton = { AppTextButton(onClick = { openNextVolume() }, enabled = !openingVolume) { Text(if(openingVolume) "正在打开…" else "阅读下一分卷") } }, dismissButton = { AppTextButton(onClick = { nextVolumePrompt = false }) { Text("稍后") } })
         if(bookSearch) ReaderSheet(onDismissRequest = { bookSearch = false }) {
             BookSearchPanel(c, ref, chapterId, chapter, settings) { match ->
                 rememberReadingPlace()
@@ -1047,7 +1165,8 @@ import cc.novelia.app.ui.i18n.localizedText
         }
         if(toc && !wideDirectory) ReaderSheet(onDismissRequest = { toc = false }) {
             ReaderTocPane(c, ref, tocState, { scope.launch { tocState.ensureLoaded(chapterId, knownChapterCount, refresh = true) } }, chapterId, tocScroll, tocQuery, { tocQuery = it }, tocReversed, { tocReversed = it }, tocLocateRequest, { tocLocateRequest = 0; tocLocated = true },
-                { id -> if(id != chapterId) rememberReadingPlace(); toc = false; openChapter(id) }, Modifier.fillMaxHeight(.8f))
+                { item -> toc = false; openTocEntry(item) }, Modifier.fillMaxHeight(.8f),
+                includeUnlisted = epubTocIncludeUnlisted, sourceParagraph = tocSourceParagraph, anchors = chapter.localContent?.anchors.orEmpty())
         }
         if(autoReadSheet) ReaderAutoReadSheet(storedSettings, settings.staticPagination || eInkInteraction,
             onDismiss = { autoReadSheet = false }, onSettings = { value ->
@@ -1100,9 +1219,25 @@ import cc.novelia.app.ui.i18n.localizedText
             },
         )
         epubNote?.let { body -> ReaderFootnoteDialog(body) { epubNote = null } }
+        sharedQuote?.let { card -> ShareCardDialog(card) { sharedQuote = null } }
+        multiQuote?.let { start ->
+            val choices by produceState<List<ShareableParagraph>?>(null, start, allVersions, paragraphs) {
+                allVersions?.let { versions -> value = withContext(Dispatchers.Default) {
+                    val jobContext = currentCoroutineContext()
+                    shareableParagraphs(versions, paragraphs, start) { jobContext.ensureActive() }
+                } }
+            }
+            ReaderShareParagraphs(choices, start.index, onDismiss = { multiQuote = null }, onPreview = ::previewExcerpt)
+        }
         selected?.let { paragraph -> ReaderParagraphSheet(paragraph, versions, chapterNotes.filter { it.paragraph == paragraph.index }, onDismiss = { selected = null },
             onCopy = { text -> context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("选文", text)); c.message("选文已复制") },
             onShare = c::share, onLookup = { lookupReaderText(context, it, c::message) },
+            onShareCard = ::previewExcerpt,
+            onShareMultiple = { start -> multiQuote = start; selected = null },
+            onShareNoteCard = { bookmark ->
+                sharedQuote = bookmark.excerptCard(bookTitle, chapter.title, shelfEntry?.parentWenkuKey)
+                selected = null
+            },
             onSpeak = { quote, selection ->
                 selected = null; menu = false; speechSheet = false; speechRequestPending = true
                 val japanese = selection.source == "original" && (!ref.isLocal || quote.any { it in '\u3040'..'\u30ff' })
@@ -1153,6 +1288,10 @@ import cc.novelia.app.ui.i18n.localizedText
         ReaderPreferencesSheet(onDismissRequest = { preferences = false }) { expanded, onExpandedChange ->
             ReaderPreferences(storedSettings, local.bookSettings.containsKey(ref.key), { perBook -> c.store.update { it.copy(bookSettings = if(perBook) it.bookSettings + (ref.key to storedSettings) else it.bookSettings - ref.key) } },
                 state = preferenceState, modifier = Modifier.fillMaxSize(), livePreview = true, defaultSettings = local.reader,
+                epubTocIncludeUnlisted = epubTocIncludeUnlisted.takeIf { ref.isLocal && tocState.hasUnlistedEntries },
+                onEpubTocIncludeUnlisted = { visible -> c.store.update { state ->
+                    state.copy(epubTocIncludeUnlisted = state.epubTocIncludeUnlisted + (ref.key to visible))
+                } },
                 onEditTapZones = { preferences = false; editingTapZones = true },
                 onTextReplacements = { preferences = false; replacementsSheet = true; pauseReadingAutomation() },
                 onShowTapTutorial = { preferences = false; c.store.update { it.copy(readerTapTutorialSeen = false) } }, headerActions = {

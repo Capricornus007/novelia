@@ -18,7 +18,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.catalog.providers
+import cc.novelia.app.data.model.CLOUD_DEFAULT_FOLDER_ID
+import cc.novelia.app.data.model.FavoriteFolderOrder
 import cc.novelia.app.data.model.Folder
+import cc.novelia.app.data.network.ALL_CLOUD_FAVORITES
 import cc.novelia.app.data.network.CloudWebFilter
 import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.components.book.WebSourceOptions
@@ -33,9 +36,12 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     expanded: Boolean, onExpanded: (Boolean) -> Unit, countLabel: String, maxHeight: Dp,
     active: Boolean, visible: Boolean, modifier: Modifier = Modifier,
     grid: Boolean? = null, onToggleLayout: () -> Unit = {},
+    folderOrder: FavoriteFolderOrder = FavoriteFolderOrder(), onOrderFolders: ((FavoriteFolderOrder) -> Unit)? = null,
+    collapsed: Boolean = false,
+    footer: @Composable () -> Unit = {},
     folderActions: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
-    var folderMenu by remember { mutableStateOf(false) }
+    var folderMenu by remember(kind) { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var searchExpanded by rememberSaveable(kind) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -44,8 +50,11 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     val levelLabels = listOf("全部", "一般向", "R18")
     val translateLabels = listOf("全部", "GPT", "Sakura")
     val count = if(kind == 0) listOf(sources.size != providers.size, filter.type != 0, filter.level != 0, filter.translate != 0).count { it } else 0
-    LaunchedEffect(active, visible) { if(!active || !visible) { folderMenu = false; sortMenu = false; onExpanded(false); focus.clearFocus() } }
-    if(visible) Column(modifier.fillMaxWidth().testTag("cloud-controls")) {
+    val showControls = visible && !collapsed
+    LaunchedEffect(active, showControls) {
+        if(!active || !showControls) { folderMenu = false; sortMenu = false; onExpanded(false); focus.clearFocus() }
+    }
+    ShelfControlsPanel(visible, collapsed, modifier, "cloud-controls", onCollapsed = { searchExpanded = false }, footer = footer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("cloud-toolbar"), verticalAlignment = Alignment.CenterVertically) {
             BoxWithConstraints(Modifier.weight(1f)) {
                 val folderMenuWidth = maxWidth
@@ -56,11 +65,11 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                         color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
                     Icon(if(folderMenu) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
                 }
-                AppDropdownMenu(folderMenu, { folderMenu = false }, Modifier.width(folderMenuWidth).testTag("cloud-folder-menu")) {
-                    folders.forEach { item -> DropdownMenuItem({ Text(item.title) }, { folderMenu = false; onFolder(item.id) },
-                        trailingIcon = if(current?.id == item.id) ({ Icon(Icons.Outlined.Check, null) }) else null) }
-                    if(folders.isNotEmpty()) HorizontalDivider()
-                    folderActions { folderMenu = false }
+                AppDropdownMenu(showControls && folderMenu, { folderMenu = false }, Modifier.width(folderMenuWidth).testTag("cloud-folder-menu")) {
+                    FavoriteFolderMenu(folders, current?.id, { folderMenu = false; onFolder(it) },
+                        setOf(ALL_CLOUD_FAVORITES, CLOUD_DEFAULT_FOLDER_ID), folderOrder, "原站顺序", onOrderFolders) {
+                        folderActions { folderMenu = false }
+                    }
                 }
             }
             if(kind == 0) ShelfSearchToggle(searchExpanded, filter.query.isNotBlank(), { searchExpanded = !searchExpanded; focus.clearFocus() }, "cloud")
@@ -78,7 +87,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                     Text(if(sort == "update") "更新时间" else "收藏时间", style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp))
                 }
-                AppDropdownMenu(sortMenu, { sortMenu = false }, Modifier.testTag("cloud-sort-menu")) {
+                AppDropdownMenu(showControls && sortMenu, { sortMenu = false }, Modifier.testTag("cloud-sort-menu")) {
                     listOf("update" to "更新时间", "create" to "收藏时间").forEach { (id, label) ->
                         DropdownMenuItem({ Text(label) }, { sortMenu = false; onSort(id) },
                             trailingIcon = if(sort == id) ({ Icon(Icons.Outlined.Check, null) }) else null)
@@ -96,7 +105,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             if(!searchExpanded && filter.query.isNotBlank()) ShelfFilterChip("搜索：${filter.query}", "cloud-clear-query", onClearQuery)
         }
     }
-    if(expanded && visible && active) {
+    if(expanded && showControls && active) {
         var draftKind by rememberSaveable { mutableIntStateOf(kind) }
         var draftSource by rememberSaveable { mutableStateOf(filter.source) }
         var draftType by rememberSaveable { mutableIntStateOf(filter.type) }
@@ -106,15 +115,15 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             onDismiss = { onExpanded(false) },
             onReset = { draftKind = 0; draftSource = providers.keys.joinToString(","); draftType = 0; draftLevel = 0; draftTranslate = 0 },
             onApply = { focus.clearFocus(); onApply(draftKind, filter.copy(source = draftSource, type = draftType, level = draftLevel, translate = draftTranslate)); onExpanded(false) }) {
-            ShelfFilterOptions("小说类型", listOf("网络小说", "文库小说"), setOf(draftKind), "cloud-novel-kind", 2) { draftKind = it }
+            FilterOptions("小说类型", listOf("网络小说", "文库小说"), setOf(draftKind), "cloud-novel-kind", 2) { draftKind = it }
             if(draftKind == 0) {
                 val selectedSources = draftSource.split(',').filter(String::isNotBlank).toSet()
                 WebSourceOptions(selectedSources, onChange = { selected ->
                     draftSource = providers.keys.filter { it in selected }.joinToString(",")
                 }, modifier = Modifier.testTag("cloud-sources"), allowEmptySelection = true, tagPrefix = "cloud-source")
-                ShelfFilterOptions("连载状态", typeLabels, setOf(draftType), "cloud-type") { draftType = it }
-                ShelfFilterOptions("作品分级", levelLabels, setOf(draftLevel), "cloud-level", 3) { draftLevel = it }
-                ShelfFilterOptions("翻译来源", translateLabels, setOf(draftTranslate), "cloud-translate", 3) { draftTranslate = it }
+                FilterOptions("连载状态", typeLabels, setOf(draftType), "cloud-type") { draftType = it }
+                FilterOptions("作品分级", levelLabels, setOf(draftLevel), "cloud-level", 3) { draftLevel = it }
+                FilterOptions("翻译来源", translateLabels, setOf(draftTranslate), "cloud-translate", 3) { draftTranslate = it }
             }
         }
     }

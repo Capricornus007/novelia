@@ -11,9 +11,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,6 +26,7 @@ import cc.novelia.app.ui.components.base.AppLazyColumn
 import cc.novelia.app.ui.components.base.AppSheet
 import cc.novelia.app.ui.components.keywords.KeywordEditorDialog
 import cc.novelia.app.ui.components.base.rememberCloudFilterCollapse
+import cc.novelia.app.ui.saveTestScreenshot
 import cc.novelia.app.ui.theme.AppInteractionMode
 import cc.novelia.app.ui.theme.NoveliaTheme
 import java.io.File
@@ -61,17 +64,24 @@ class SearchAssistantTest {
         }
         val preview = compose.onNodeWithTag("assistant-preview-bar")
         preview.assertIsDisplayed()
-        compose.onNodeWithTag("assistant-preview-details").assertIsNotEnabled()
+        val tabs = compose.onNodeWithTag("page-tabs")
+        assertTrue(tabs.getUnclippedBoundsInRoot().top - preview.getUnclippedBoundsInRoot().bottom >= 11.dp)
+        compose.onNodeWithTag("assistant-preview").assertTextEquals("手工条件")
+        compose.onNodeWithTag("assistant-preview-details").performClick()
+        compose.onNodeWithTag("assistant-preview-appended").assertTextEquals("手工条件")
+        compose.onNodeWithText("返回编辑").performClick()
+        compose.onNodeWithText("关键词与章节").performClick()
         val beforeScroll = preview.getUnclippedBoundsInRoot()
         compose.onNodeWithTag("assistant-all").performScrollTo()
         assertEquals("滚动表单不应移动预览条", beforeScroll, preview.getUnclippedBoundsInRoot())
         compose.onNodeWithTag("assistant-all").performClick().performTextInput(generated)
         compose.waitUntil(5_000) { imeVisible }
-        compose.onNodeWithTag("assistant-preview").assertIsDisplayed().assertTextEquals(generated)
+        compose.onNodeWithTag("assistant-preview").assertIsDisplayed().assertTextEquals("手工条件 $generated")
         val withKeyboard = preview.getUnclippedBoundsInRoot()
+        assertTrue(tabs.getUnclippedBoundsInRoot().top - withKeyboard.bottom >= 7.dp)
         assertTrue("键盘弹起时预览应缩为一行", withKeyboard.bottom - withKeyboard.top < beforeScroll.bottom - beforeScroll.top)
         screenshot("assistant-preview-keyboard")
-        compose.onNodeWithText("查看原站搜索语法").performScrollTo()
+        compose.onNodeWithText("章节数小于").performScrollTo()
         assertEquals(withKeyboard, preview.getUnclippedBoundsInRoot())
         preview.assertIsDisplayed()
         compose.onNodeWithTag("assistant-preview-details").performClick()
@@ -80,12 +90,12 @@ class SearchAssistantTest {
         screenshot("assistant-preview-details")
         compose.onNodeWithText("返回编辑").performClick()
         compose.waitUntil(5_000) { !imeVisible }
-        compose.onNodeWithTag("assistant-preview").assertTextEquals(generated)
+        compose.onNodeWithTag("assistant-preview").assertTextEquals("手工条件 $generated")
         compose.runOnIdle { scale = 2f }
-        compose.onNodeWithTag("assistant-preview").assertIsDisplayed().assertTextEquals(generated)
+        compose.onNodeWithTag("assistant-preview").assertIsDisplayed().assertTextEquals("手工条件 $generated")
         val largePreview = preview.getUnclippedBoundsInRoot()
         assertTrue("字体缩放应作用到弹窗内的预览条", largePreview.bottom - largePreview.top > beforeScroll.bottom - beforeScroll.top)
-        compose.onNodeWithText("查看原站搜索语法").performScrollTo()
+        compose.onNodeWithText("章节数小于").performScrollTo()
         val content = compose.onNodeWithTag("search-assistant-content").getUnclippedBoundsInRoot()
         assertTrue("预览和滚动表单不能重叠", content.top >= preview.getUnclippedBoundsInRoot().bottom)
         assertTrue("大字号下表单应仍有可用空间", content.bottom - content.top > 80.dp)
@@ -102,6 +112,69 @@ class SearchAssistantTest {
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test fun tagAndKeywordTabsShareTheDraftAndApplyTogether() {
+        val entries = listOf(KeywordEntry("冒険", "冒险"), KeywordEntry("ミステリー", "推理"), KeywordEntry("日常"))
+        var result = ""
+        compose.setContent { NoveliaTheme("dark") {
+            AppSheet(onDismissRequest = {}) {
+                SearchAssistantPanel("", entries, true, {}, { result = it }, { _, _ -> }, {}, sheetMode = true)
+            }
+        } }
+        compose.onNodeWithTag("assistant-candidate-冒険").performClick()
+        compose.onNodeWithTag("assistant-preview").assertTextEquals("冒険$")
+        saveTestScreenshot("discover-search-assistant.png")
+        compose.onNodeWithText("关键词与章节").performClick()
+        compose.onNodeWithTag("assistant-all").performTextInput("旅人")
+        compose.onNodeWithText("标签").performClick()
+        compose.onNodeWithTag("assistant-candidate-冒険").assertIsSelected()
+        compose.onNodeWithTag("assistant-preview").assertTextEquals("旅人 冒険$")
+        compose.onNodeWithTag("assistant-append").performClick()
+        compose.runOnIdle { assertEquals("旅人 冒険$", result) }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test fun longAppendPreviewShowsTheEditedConditionEvenWhenItPrecedesOtherTags() {
+        val base = "原有条件 ".repeat(18) + "日常$"
+        val longTag = "春夏秋冬".repeat(12)
+        val entries = listOf(KeywordEntry("日常"), KeywordEntry(longTag, "四季"))
+        var applied = ""
+        compose.setContent { NoveliaTheme("light") {
+            AppSheet(onDismissRequest = {}) {
+                SearchAssistantPanel(base, entries, true, {}, { applied = it }, { _, _ -> }, {},
+                    Modifier.width(320.dp), sheetMode = true)
+            }
+        } }
+        val preview = compose.onNodeWithTag("assistant-preview")
+        fun assertCharacterVisible(expression: String, offset: Int) {
+            val node = preview.assertTextEquals(expression).fetchSemanticsNode()
+            preview.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                assertTrue(getLayout(layouts))
+                val glyph = layouts.single().getBoundingBox(offset)
+                val top = node.config[SemanticsProperties.VerticalScrollAxisRange].value()
+                assertTrue("编辑位置应在预览条内", glyph.top >= top - 1 && glyph.bottom <= top + node.boundsInRoot.height + 1)
+            }
+        }
+        compose.onNodeWithTag("assistant-candidate-日常").performClick()
+        assertCharacterVisible(base, 0)
+        compose.onNodeWithTag("assistant-candidate-$longTag").performScrollTo().performClick()
+        val withTag = "$base $longTag$"
+        assertCharacterVisible(withTag, withTag.lastIndex)
+        preview.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -10_000f) }
+        assertCharacterVisible(withTag, 0)
+        compose.onNodeWithText("关键词与章节").performClick()
+        compose.onNodeWithTag("assistant-all").performTextInput("旅人")
+        val expected = "$base 旅人 $longTag$"
+        assertCharacterVisible(expected, expected.indexOf("旅人") + 1)
+        compose.onNodeWithText("章节数小于").performScrollTo().performTextInput("120")
+        val withLimit = "$expected <120"
+        assertCharacterVisible(withLimit, withLimit.lastIndex)
+        compose.onNodeWithText("标签").performClick()
+        compose.onNodeWithTag("assistant-append").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(withLimit, applied) }
     }
 
     @Test fun assistantCollapsesAndOnlyChangesManualQueryWhenApplied() {
@@ -136,6 +209,21 @@ class SearchAssistantTest {
         compose.runOnIdle { assertEquals("-未知の世界$", expression) }
     }
 
+    @Test fun conflictingTagCanOnlyReplaceTheManualSearchAfterConfirmation() {
+        var query = "-标签$"
+        compose.setContent {
+            MaterialTheme { SearchAssistantPanel(query, listOf(KeywordEntry("标签")), true, {}, { query = it }, { _, _ -> }, {}) }
+        }
+        compose.onNodeWithTag("assistant-candidate-标签").performScrollTo().performClick()
+        compose.onNodeWithTag("assistant-append").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("替换条件…").performScrollTo().performClick()
+        compose.onNodeWithText("保留原内容").performClick()
+        compose.runOnIdle { assertEquals("-标签$", query) }
+        compose.onNodeWithText("替换条件…").performClick()
+        compose.onNodeWithText("替换并搜索").performClick()
+        compose.runOnIdle { assertEquals("标签$", query) }
+    }
+
     @Test fun candidatesAndSelectedConditionsShareTheThreeStateCycleWithoutOpeningAnEditor() {
         compose.setContent {
             NoveliaTheme("light") { AppInteractionMode(false, true) {
@@ -158,7 +246,7 @@ class SearchAssistantTest {
         candidate.performClick()
         assertState("未选择")
         selected.assertDoesNotExist()
-        compose.onNodeWithTag("assistant-preview").assertTextEquals("添加条件后在此实时预览")
+        compose.onNodeWithTag("assistant-preview").assertTextEquals("暂无条件")
         candidate.performClick()
         selected.performScrollTo().performClick()
         assertState("已排除")
