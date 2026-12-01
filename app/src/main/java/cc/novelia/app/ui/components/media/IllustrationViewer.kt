@@ -4,6 +4,7 @@ import cc.novelia.app.ui.theme.MonochromeColors
 
 import cc.novelia.app.ui.components.base.AppFilledTonalButton
 import cc.novelia.app.ui.components.base.AppIconButton
+import cc.novelia.app.ui.components.base.AppDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -47,8 +48,11 @@ import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.i18n.localizedText
 
 @Composable
-internal fun IllustrationViewer(model: Any, imageLabel: String = "插图", description: String? = null, onDismiss: () -> Unit) {
+internal fun IllustrationViewer(model: Any, imageLabel: String = "插图", description: String? = null,
+    index: Int = 0, count: Int = 1, busy: Boolean = false, onNavigate: (Int) -> Unit = {},
+    menuContent: (@Composable ColumnScope.(() -> Unit) -> Unit)? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    var menuOpen by remember { mutableStateOf(false) }
     var retry by remember(model) { mutableIntStateOf(0) }
     // 限制图片解码内存，同时保留查看插图所需的分辨率。
     val request = remember(context, model, retry) {
@@ -128,6 +132,10 @@ internal fun IllustrationViewer(model: Any, imageLabel: String = "插图", descr
                     Text("${(transform.scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
                     AppIconButton(onClick = { zoom(1.5f) }, enabled = ready && transform.scale < 5f, colors = buttonColors) { Icon(Icons.Outlined.ZoomIn, "放大${imageLabel}") }
                     AppIconButton(onClick = { transform = IllustrationTransform() }, enabled = ready && transform.scale > 1f, colors = buttonColors) { Icon(Icons.Outlined.RestartAlt, "还原${imageLabel}") }
+                    if (menuContent != null) {
+                        AppIconButton(onClick = { menuOpen = true }, enabled = ready, colors = buttonColors) { Icon(Icons.Outlined.MoreVert, "更多") }
+                        if (menuOpen) AppDropdownMenu(menuOpen, { menuOpen = false }) { menuContent { menuOpen = false } }
+                    }
                 }
             }
         }

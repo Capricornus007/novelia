@@ -28,9 +28,12 @@ import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.ui.components.base.AppDialog
 import cc.novelia.app.ui.components.base.AppTextButton
 import coil3.SingletonImageLoader
+import coil3.BitmapImage
+import coil3.DrawableImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.size.Scale
 import java.io.File
@@ -48,8 +51,8 @@ internal suspend fun loadCoverPreview(context: Context, file: File): Bitmap {
         .allowHardware(false).memoryCachePolicy(CachePolicy.DISABLED).build()
     val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: error("无法解码封面")
     return when (val image = result.image) {
-        is coil3.image.BitmapImage -> image.bitmap
-        is coil3.image.DrawableImage -> image.drawable.toBitmap()
+        is BitmapImage -> image.bitmap
+        is DrawableImage -> image.drawable.toBitmap()
         else -> error("无法解码封面")
     }
 }
