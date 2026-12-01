@@ -27,12 +27,12 @@ import cc.novelia.app.data.images.validateRasterImage
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.ui.components.base.AppDialog
 import cc.novelia.app.ui.components.base.AppTextButton
-import coil.imageLoader
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import coil.request.SuccessResult
-import coil.size.Precision
-import coil.size.Scale
+import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.size.Precision
+import coil3.size.Scale
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +46,12 @@ internal suspend fun loadCoverPreview(context: Context, file: File): Bitmap {
     // 同一份已校正方向的采样图用于预览和导出，避免旋转照片取景错位。
     val request = ImageRequest.Builder(context).data(file).size(2048, 2048).scale(Scale.FIT).precision(Precision.INEXACT)
         .allowHardware(false).memoryCachePolicy(CachePolicy.DISABLED).build()
-    val result = context.imageLoader.execute(request) as? SuccessResult ?: error("无法解码封面")
-    return result.drawable.toBitmap()
+    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: error("无法解码封面")
+    return when (val image = result.image) {
+        is coil3.image.BitmapImage -> image.bitmap
+        is coil3.image.DrawableImage -> image.drawable.toBitmap()
+        else -> error("无法解码封面")
+    }
 }
 
 internal fun illustrationCoverRect(width: Int, height: Int, position: Float): Rect {

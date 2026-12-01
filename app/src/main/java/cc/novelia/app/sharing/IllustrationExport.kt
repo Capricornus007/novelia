@@ -12,30 +12,28 @@ import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import cc.novelia.app.files.exporting.safeArchiveName
-import coil.fetch.SourceResult
-import coil.imageLoader
-import coil.request.CachePolicy
-import coil.request.Options
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
-import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/** 从本地文件或图片加载器读取原始字节，导出时沿用看图的缓存及网络请求头。 */
-@OptIn(coil.annotation.ExperimentalCoilApi::class)
+/** 从本地文件或网络读取原始字节；网络插图用 OkHttp 直接下载，避开 coil2→coil3 的 API 差异。 */
 internal suspend fun <T> withIllustrationFile(context: Context, model: Any, action: suspend (File) -> T): T =
     withContext(Dispatchers.IO) {
         if (model is File) return@withContext action(model)
         require(model is String) { "无法读取这张插图的原文件" }
-        val loader = context.imageLoader
-        loader.diskCache?.openSnapshot(model)?.use { return@withContext action(it.data.toFile()) }
-        val options = Options(context, diskCachePolicy = CachePolicy.READ_ONLY)
-        val fetcher = loader.components.newFetcher(Uri.parse(model), options, loader)?.first
-        val result = fetcher?.fetch() as? SourceResult ?: throw IOException("无法读取插图")
-        result.source.use { action(it.file().toFile()) }
+        val response = OkHttpClient().newCall(Request.Builder().url(model).build()).execute()
+        response.use { resp ->
+            check(resp.isSuccessful) { "无法下载插图: HTTP ${resp.code}" }
+            val bytes = checkNotNull(resp.body?.bytes()) { "无法读取插图字节" }
+            val temp = File.createTempFile("illustration-src-", ".img", context.cacheDir)
+            temp.writeBytes(bytes)
+            return@withContext action(temp).also { temp.delete() }
+        }
     }
 
 internal data class IllustrationFormat(val mime: String, val extension: String)
