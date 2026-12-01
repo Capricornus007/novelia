@@ -32,7 +32,7 @@ internal object WebDavSchema {
         "horizontalPageTurn", "brightness", "paginationMode", "showPageButtons", "beforeEInk", "eInkPreferences", "prefetchChapters",
         "prefetchWifiOnly", "speechNetworkContinuation", "showEInkScreenButtons", "hideStatusBar", "tapPageTurn", "tapZoneMap", "showWideToc", "orientation",
         "nightReading", "brightnessPreferences", "nightBrightness", "horizontalDualPage", "tapPageTurnFeedback",
-        "horizontalRightToLeft", "rowRightToLeft")
+        "horizontalRightToLeft", "rowRightToLeft", "dualPageMinWidthDp")
     val readerModeFields = (portableReaderFields + deviceReaderFields) - setOf("eInkMode", "beforeEInk", "eInkPreferences")
     val devicePreferenceFields = deviceReaderFields + "activeModeSettings"
     // CE：介面語言是 fork 專有欄位，需隨主題一起同步，否則換裝置會回退成簡體。

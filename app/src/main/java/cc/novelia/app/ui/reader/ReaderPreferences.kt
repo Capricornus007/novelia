@@ -22,12 +22,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.data.model.ReaderTypographyDp
@@ -50,20 +53,21 @@ import kotlin.math.roundToInt
 import cc.novelia.app.ui.i18n.Text
 
 /** 状态由弹层外部持有，避免对话框与底部弹层切换重建组合时丢失。 */
-@Stable class ReaderPreferencesState internal constructor(
-    internal val tab: MutableIntState,
-    internal val expandedGroup: MutableState<String>,
-    internal val scrollStates: List<ScrollState>
-)
+@Stable class ReaderPreferencesState internal constructor(internal val openSpeech: Boolean = false) {
+    internal val tab = mutableIntStateOf(if(openSpeech) 3 else 0)
+    internal val expandedGroup = mutableStateOf(if(openSpeech) "speech" else "")
+    internal val scrollStates = List(4) { ScrollState(0) }
+    internal var locateSpeech by mutableStateOf(openSpeech)
+}
 
 @Composable fun rememberReaderPreferencesState(open: Boolean = true): ReaderPreferencesState = remember(open) {
-    ReaderPreferencesState(mutableIntStateOf(0), mutableStateOf(""), List(4) { ScrollState(0) })
+    ReaderPreferencesState()
 }
 
 @Composable fun ReaderPreferences(value: ReaderSettings, perBook: Boolean? = null, onPerBook: (Boolean) -> Unit = {},
     state: ReaderPreferencesState = rememberReaderPreferencesState(), modifier: Modifier = Modifier,
     headerActions: @Composable RowScope.() -> Unit = {}, livePreview: Boolean = false,
-    defaultSettings: ReaderSettings? = null,
+    defaultSettings: ReaderSettings? = null, readingWidth: Dp = readerAvailableWidth(),
     onEditTapZones: (() -> Unit)? = null, onShowTapTutorial: (() -> Unit)? = null,
     onTextReplacements: (() -> Unit)? = null,
     epubTocIncludeUnlisted: Boolean? = null, onEpubTocIncludeUnlisted: (Boolean) -> Unit = {},
@@ -73,7 +77,7 @@ import cc.novelia.app.ui.i18n.Text
     val latestChange by rememberUpdatedState(onChange)
     LaunchedEffect(value, dpValue) { if(value != dpValue) latestChange(dpValue) }
     ReaderPreferencesContent(dpValue.readingAppearance(), perBook, onPerBook, state, modifier, headerActions,
-        livePreview, defaultSettings?.inDp(density)?.copy(nightReading = dpValue.nightReading)?.readingAppearance(),
+        livePreview, readingWidth, defaultSettings?.inDp(density)?.copy(nightReading = dpValue.nightReading)?.readingAppearance(),
         onEditTapZones, onShowTapTutorial, onTextReplacements, dpValue, onChange, epubTocIncludeUnlisted, onEpubTocIncludeUnlisted) { edited ->
         onChange(dpValue.withReadingAppearance(edited))
     }
@@ -81,7 +85,7 @@ import cc.novelia.app.ui.i18n.Text
 
 @Composable private fun ReaderPreferencesContent(value: ReaderSettings, perBook: Boolean?, onPerBook: (Boolean) -> Unit,
     state: ReaderPreferencesState, modifier: Modifier, headerActions: @Composable RowScope.() -> Unit,
-    livePreview: Boolean, defaultSettings: ReaderSettings?, onEditTapZones: (() -> Unit)?,
+    livePreview: Boolean, readingWidth: Dp, defaultSettings: ReaderSettings?, onEditTapZones: (() -> Unit)?,
     onShowTapTutorial: (() -> Unit)?, onTextReplacements: (() -> Unit)?, storedValue: ReaderSettings,
     onStoredChange: (ReaderSettings) -> Unit, epubTocIncludeUnlisted: Boolean?, onEpubTocIncludeUnlisted: (Boolean) -> Unit,
     onChange: (ReaderSettings) -> Unit) {
@@ -124,7 +128,8 @@ import cc.novelia.app.ui.i18n.Text
             }
         }
         key(tab) {
-            AppScrollColumn(modifier = Modifier.weight(1f, fill = false), state = state.scrollStates[tab], contentModifier = Modifier.padding(bottom = 20.dp)) {
+            val scrollState = state.scrollStates[tab]
+            AppScrollColumn(modifier = Modifier.weight(1f, fill = false), state = scrollState, contentModifier = Modifier.padding(bottom = 20.dp)) {
                 if(defaults != null) Text("点击滑条默认进度或浅色选项可恢复",
                     Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -184,9 +189,23 @@ import cc.novelia.app.ui.i18n.Text
                                         else value.copy(horizontalRightToLeft = rightToLeft))
                                 }
                             }
-                            if(value.paginationMode == "auto") Box(Modifier.testTag("reader-dual-page-toggle")) {
-                                TogglePreference("宽屏双页", "阅读区域足够宽时并排显示两页，每次翻过两页；窗口变窄后自动恢复单页",
-                                    value.horizontalDualPage, defaultValue = defaults?.horizontalDualPage) { onChange(value.copy(horizontalDualPage = it)) }
+                            if(value.paginationMode == "auto") {
+                                Box(Modifier.testTag("reader-dual-page-toggle")) {
+                                    TogglePreference("宽屏双页", "当前阅读区宽度 ${readingWidth.value.toInt()} dp。达到最小宽度时并排显示两页，每次翻过两页。",
+                                        value.horizontalDualPage, defaultValue = defaults?.horizontalDualPage) { onChange(value.copy(horizontalDualPage = it)) }
+                                }
+                                if(value.horizontalDualPage) {
+                                    val range = ReaderSettings.DUAL_PAGE_MIN_WIDTH_RANGE
+                                    val minWidth = value.resolvedDualPageMinWidthDp
+                                    var draftWidth by remember(minWidth) { mutableIntStateOf(minWidth) }
+                                    ReaderSlider("双页最小宽度 $draftWidth dp", minWidth.toFloat(),
+                                        range.first.toFloat()..range.last.toFloat(), modifier = Modifier.testTag("reader-dual-page-min-width"),
+                                        defaultValue = (defaults?.resolvedDualPageMinWidthDp ?: ReaderSettings.DEFAULT_DUAL_PAGE_MIN_WIDTH_DP).toFloat(),
+                                        onPreview = { draftWidth = it.roundToInt() }, eInkStep = 1f, eInkCoarseStep = 50f) {
+                                        draftWidth = it.roundToInt()
+                                        onChange(value.copy(dualPageMinWidthDp = draftWidth))
+                                    }
+                                }
                             }
                             if(value.rowPagination) {
                                 TogglePreference("显示底部不完整行", "开启时保持连续滚动的观感；关闭后静止与横向翻页只显示底部完整行，可能留有空白。上下滚动中始终显示局部行。",
@@ -312,14 +331,26 @@ import cc.novelia.app.ui.i18n.Text
                             }
                             TogglePreference("辅文本下划线", "用于双语对照", value.underline, defaultValue = defaults?.underline) { onChange(value.copy(underline = it)) }
                         }
-                        ReaderPreferenceGroup("朗读", "语速、语言、定时停止与连续听书", expanded == "speech", { expanded = if(expanded == "speech") "" else "speech" }) {
-                            ReaderSlider("朗读速度 ${"%.1f".format(value.speechRate)}×", value.speechRate, .5f..2f, defaultValue = defaults?.speechRate) { onChange(value.copy(speechRate = it)) }
+                        var speechTop by remember { mutableStateOf<Int?>(null) }
+                        val speechAnchor = if(state.locateSpeech) Modifier.onGloballyPositioned {
+                            speechTop = it.positionInParent().y.roundToInt()
+                        } else Modifier
+                        LaunchedEffect(state, speechTop) {
+                            val top = speechTop
+                            if(state.locateSpeech && top != null) {
+                                scrollState.scrollTo(top)
+                                state.locateSpeech = false
+                            }
+                        }
+                        ReaderPreferenceGroup("朗读", "语速、语言、定时停止与连续听书", expanded == "speech",
+                            { expanded = if(expanded == "speech") "" else "speech" }, modifier = speechAnchor) {
                             ChoiceRow("朗读语言", listOf("随显示模式", "中文", "日文"), listOf("auto", "zh", "jp").indexOf(value.speechLanguage),
                                 defaultSelected = defaults?.let { listOf("auto", "zh", "jp").indexOf(it.speechLanguage) }) { onChange(value.copy(speechLanguage = listOf("auto", "zh", "jp")[it])) }
-                            ChoiceRow("朗读定时停止", ReaderSettings.SPEECH_TIMER_OPTIONS.map { ReaderSettings.speechTimerLabel(it) }, ReaderSettings.SPEECH_TIMER_OPTIONS.indexOf(value.resolvedSpeechMinutes),
-                                defaultSelected = defaults?.let { ReaderSettings.SPEECH_TIMER_OPTIONS.indexOf(it.resolvedSpeechMinutes) }) { onChange(value.copy(speechMinutes = ReaderSettings.SPEECH_TIMER_OPTIONS[it])) }
                             TogglePreference("连续听书", "本章结束后自动进入下一章，定时停止不会重新计时", value.speechContinueChapters, defaultValue = defaults?.speechContinueChapters) { onChange(value.copy(speechContinueChapters = it)) }
                             if(value.speechContinueChapters) TogglePreference("允许联网续章", "优先读取本地和缓存；关闭后遇到未缓存章节暂停", value.speechNetworkContinuation, defaultValue = defaults?.speechNetworkContinuation) { onChange(value.copy(speechNetworkContinuation = it)) }
+                            ReaderSlider("朗读速度 ${"%.1f".format(value.speechRate)}×", value.speechRate, .5f..2f, defaultValue = defaults?.speechRate) { onChange(value.copy(speechRate = it)) }
+                            ChoiceRow("朗读定时停止", ReaderSettings.SPEECH_TIMER_OPTIONS.map { ReaderSettings.speechTimerLabel(it) }, ReaderSettings.SPEECH_TIMER_OPTIONS.indexOf(value.resolvedSpeechMinutes),
+                                defaultSelected = defaults?.let { ReaderSettings.SPEECH_TIMER_OPTIONS.indexOf(it.resolvedSpeechMinutes) }) { onChange(value.copy(speechMinutes = ReaderSettings.SPEECH_TIMER_OPTIONS[it])) }
                         }
                     }
                 }
@@ -347,9 +378,10 @@ import cc.novelia.app.ui.i18n.Text
     }
 }
 
-@Composable private fun ReaderPreferenceGroup(title: String, summary: String, expanded: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
+@Composable private fun ReaderPreferenceGroup(title: String, summary: String, expanded: Boolean, onToggle: () -> Unit,
+    modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val reduced = appReducedMotion()
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), shape = appRoundedCornerShape(24.dp),
+    Surface(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), shape = appRoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f))) {
         Column {

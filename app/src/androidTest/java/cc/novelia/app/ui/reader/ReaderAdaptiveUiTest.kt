@@ -55,10 +55,10 @@ class ReaderAdaptiveUiTest {
         compose.waitForIdle()
         saveTestScreenshot("reader-dual-page-flow.png")
         val anchor = app.store.state.value.positions[ref.key]!!.textOffset
-        compose.runOnIdle { resize(390.dp) }
+        compose.runOnIdle { resize(660.dp) }
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("reader-single-page", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { assertEquals(anchor, app.store.state.value.positions[ref.key]!!.textOffset) }
-        compose.runOnIdle { resize(1024.dp) }
+        compose.runOnIdle { app.store.update { it.copy(reader = it.reader.copy(dualPageMinWidthDp = 600)) } }
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("reader-dual-page", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { assertEquals(anchor, app.store.state.value.positions[ref.key]!!.textOffset) }
     }
@@ -391,6 +391,18 @@ class ReaderAdaptiveUiTest {
 
     @Test fun eInkNextChapterAndLayoutChangesReuseTheLoadedDirectory() = verifyDirectoryReuse(eInk = true)
 
+    @Test fun eInkDirectoryFillsThePanelThroughThePagingControls() = withReader(390.dp, eInk = true) { _, _, _ ->
+        compose.onNodeWithText("目录", substring = true).performClick()
+        compose.onNodeWithTag("reader-toc-chapter-first").assertIsDisplayed()
+        val panel = compose.onNode(isDialog()).getUnclippedBoundsInRoot()
+        val next = compose.onNodeWithText("下一屏")
+        val button = next.getUnclippedBoundsInRoot()
+        assertTrue("翻屏按钮下方只应保留面板边距", panel.bottom - button.bottom < (panel.bottom - panel.top) * .08f)
+        saveTestScreenshot("reader-eink-directory.png")
+        next.performClick()
+        compose.onNodeWithTag("reader-toc-chapter-first").assertIsNotDisplayed()
+    }
+
     @Test fun reopeningTheBookStartsANewDirectorySession() {
         lateinit var controller: AppController
         withReader(1024.dp, onController = { controller = it }) { _, ref, _ ->
@@ -467,6 +479,30 @@ class ReaderAdaptiveUiTest {
             assertEquals(bookmark.id, saved.id)
             assertEquals("", saved.text)
             assertEquals(bookmark.paragraph, saved.paragraph)
+        }
+    }
+
+    @Test fun allReadingModesOpenTheCurrentChaptersIllustrations() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val bytes = context.resources.openRawResource(cc.novelia.app.R.drawable.midori_reading).use { it.readBytes() }
+        val hash = "a".repeat(64)
+        val marker = "novelia-image:$hash"
+        val document = LocalDocument("illustration-gallery-ui", "插图读本", "epub",
+            listOf(LocalChapter("first", "插图章", listOf(marker, "两张插图之间的正文", marker))),
+            images = mapOf(hash to java.util.Base64.getEncoder().encodeToString(bytes)))
+        withReader(390.dp, document = document) { app, _, _ ->
+            for (mode in listOf("scroll", "auto", "row")) {
+                compose.runOnIdle { app.store.update { it.copy(reader = it.reader.copy(paginationMode = mode)) } }
+                val body = if (mode == "scroll") "reader-scroll" else "reader-page"
+                compose.waitUntil(15_000) { compose.onAllNodesWithTag(body).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithContentDescription("小说插图").fetchSemanticsNodes().isNotEmpty() }
+                compose.onAllNodesWithContentDescription("小说插图").onFirst().performSemanticsAction(SemanticsActions.OnLongClick)
+                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("下一张插图").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("下一张插图").performClick()
+                compose.onNodeWithText("插图  2 / 2").assertExists()
+                compose.onNodeWithContentDescription("关闭插图").performClick()
+                compose.onNodeWithTag(body).assertExists()
+            }
         }
     }
 

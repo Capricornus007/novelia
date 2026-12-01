@@ -6,7 +6,9 @@ import cc.novelia.app.data.cache.ChapterCacheIndex
 import cc.novelia.app.data.cache.ChapterCacheCatalog
 import cc.novelia.app.data.cache.ChapterCacheGeneration
 import cc.novelia.app.data.cache.ChapterCacheSummary
+import cc.novelia.app.data.cache.CachedChapterEntry
 import cc.novelia.app.data.cache.MetadataCache
+import cc.novelia.app.data.cache.OfflineBookDetails
 import cc.novelia.app.data.cache.WeightedMemoryCache
 import cc.novelia.app.data.chapters.ChapterRequests
 import cc.novelia.app.data.chapters.clearChapterFreshness
@@ -27,6 +29,7 @@ import cc.novelia.app.data.updates.withSavedBook
 import cc.novelia.app.data.model.BookCard
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.Chapter
+import cc.novelia.app.data.model.hasWebIllustration
 import cc.novelia.app.data.model.LibraryState
 import cc.novelia.app.data.model.LocalChapter
 import cc.novelia.app.data.model.LocalDocument
@@ -107,6 +110,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     private val documentLock = Any()
     private val checkedDocumentModes = mutableSetOf<String>()
     private val chapterMemory = WeightedMemoryCache<String, Chapter>(24, 12L * 1024 * 1024, ::chapterWeight)
+    private val chapterIllustrations = mutableMapOf<String, Boolean>()
     private val documentMemory = WeightedMemoryCache<String, LocalDocument>(4, 32L * 1024 * 1024, ::documentWeight)
     private val localChapterMemory = WeightedMemoryCache<String, LocalChapter>(12, 12L * 1024 * 1024) { 64 + paragraphsWeight(it.paragraphs) + localContentWeight(it.readingContent) }
     private val documentStorage = DocumentStorage(documentsDir,
@@ -119,9 +123,12 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     private val sourceIndex by sourceIndexDelegate
     private var importBatchDepth = 0
     private var importCatalogReady = false
-    private val chapterIndex = ChapterCacheIndex(cacheDir, 256L * 1024 * 1024)
     private val chapterCatalog = ChapterCacheCatalog(cacheDir, File(context.filesDir, "chapter-cache-index.json"))
+    private val chapterIndex = ChapterCacheIndex(cacheDir, 256L * 1024 * 1024, chapterCatalog::keepDetailWithChapters)
+    private val offlineDetails = OfflineBookDetails(cacheDir, metadataCache)
     private var legacyChapterCacheChecked = false
+    private var legacyDirectoryIds: MutableSet<String>? = null
+    private val examinedLegacyFiles = mutableSetOf<String>()
     private val mutableBookCacheGenerations = MutableStateFlow<Map<String, Long>>(emptyMap())
     val bookCacheGenerations = mutableBookCacheGenerations.asStateFlow()
     private val mutableCacheGeneration = MutableStateFlow(0L)
@@ -288,13 +295,61 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     fun savePosition(ref: BookRef, position: Position, bookTitle: String = "") =
         update(ref.key) { it.withReadingPosition(ref, position, bookTitle) }
     fun chapterFile(ref: BookRef, chapter: String) = File(cacheDir, hashName("${ref.key}/$chapter") + ".json")
+
+    internal fun offlineBookDetail(ref: BookRef, account: String): WebDetail? = synchronized(chapterLock) {
+        offlineDetails.read(ref, account)
+    }
+
+    internal fun retainBookDetail(ref: BookRef, account: String, displayed: WebDetail? = null) {
+        synchronized(chapterLock) {
+            offlineDetails.retain(ref, account, displayed)?.let { chapterIndex.written(it).forEach(::forgetChapter) }
+        }
+    }
+
+    internal fun invalidateBookDetail(ref: BookRef, account: String): Unit = synchronized(chapterLock) {
+        try {
+            if(chapterCatalog.files(ref).isNotEmpty()) retainBookDetail(ref, account)
+        } finally {
+            metadataCache.remove(hashName("$account:novel/${ref.key}"))
+        }
+    }
+
+    private fun readChapterFile(file: File): Chapter? = runCatching {
+        appJson.decodeFromString<Chapter>(AtomicFile(file).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
+    }.getOrNull()
+
+    internal fun cachedChapterList(ref: BookRef?): List<CachedChapterEntry> = synchronized(chapterLock) {
+        if(ref != null) try {
+            recoverChapterCacheCatalog(ref)
+        } catch(_: java.io.IOException) {
+            // 索引写入失败时，仍可根据已识别的归属读取现有正文。
+        }
+        val library = state.value
+        val hints = if(ref == null) emptyList() else buildList {
+            addAll(listOfNotNull(library.positions[ref.key]?.chapterId, library.readingHistory[ref.key]?.chapterId,
+                library.books.firstOrNull { it.book.ref == ref }?.book?.cloudReading?.chapterId))
+            library.notes.filter { it.key == ref.key }.forEach { add(it.chapterId) }
+        }
+        chapterCatalog.chapterList(ref, hints, ::readChapterFile)
+    }
+
+    internal fun readCachedChapterFile(ref: BookRef?, name: String): Chapter? = synchronized(chapterLock) {
+        val file = chapterCatalog.ownedFile(ref, name) ?: return@synchronized null
+        readChapterFile(file)?.also { chapterIndex.accessed(file) }
+    }
+
+    /** 目录按需识别可见章节，查看标记不刷新正文的最近阅读时间。 */
+    internal fun cachedChapterHasIllustration(ref: BookRef, id: String): Boolean = synchronized(chapterLock) {
+        val file = chapterFile(ref, id)
+        chapterIllustrations[file.name] ?: (chapterMemory[file.name] ?: readChapterFile(file))
+            ?.hasWebIllustration?.also { chapterIllustrations[file.name] = it } ?: false
+    }
+
     /** 优先复用已解码章节；缺失或损坏的磁盘缓存按未命中处理，交由上层决定联网或提示。 */
     fun cachedChapter(ref: BookRef, chapter: String): Chapter? = synchronized(chapterLock) {
         val file = chapterFile(ref, chapter)
         chapterMemory[file.name]?.let { chapterIndex.accessed(file); return@synchronized it }
-        runCatching {
-            appJson.decodeFromString<Chapter>(AtomicFile(file).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
-        }.getOrNull()?.also {
+        readChapterFile(file)?.also {
             chapterMemory.put(file.name, it); chapterIndex.accessed(file)
             runCatching { chapterCatalog.register(ref, it.novelTitleZh?.takeIf(String::isNotBlank) ?: it.novelTitleJp.orEmpty(), listOf(chapter)) }
         }
@@ -303,14 +358,25 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     fun cacheChapter(ref: BookRef, id: String, chapter: Chapter) = synchronized(chapterLock) {
         val file = chapterFile(ref, id)
         atomicText(file, appJson.encodeToString(chapter))
+        legacyDirectoryIds?.addAll(listOfNotNull(chapter.prevId, chapter.nextId))
         chapterMemory.put(file.name, chapter)
-        chapterIndex.written(file).forEach(chapterMemory::remove)
-        mutableChapterCacheRevision.value += 1
-        chapterCatalog.register(ref, chapter.novelTitleZh?.takeIf(String::isNotBlank) ?: chapter.novelTitleJp.orEmpty(), listOf(id))
+        chapterIllustrations[file.name] = chapter.hasWebIllustration
+        try {
+            chapterCatalog.register(ref, chapter.novelTitleZh?.takeIf(String::isNotBlank) ?: chapter.novelTitleJp.orEmpty(), listOf(id))
+        } finally {
+            chapterIndex.written(file).forEach(::forgetChapter)
+            mutableChapterCacheRevision.value += 1
+        }
     }
 
-    fun registerCachedChapters(ref: BookRef, title: String, ids: Collection<String>) = synchronized(chapterLock) {
-        chapterCatalog.register(ref, title, ids)
+    private fun forgetChapter(name: String) {
+        chapterMemory.remove(name)
+        chapterIllustrations.remove(name)
+    }
+
+    internal fun registerCachedChapters(ref: BookRef, detail: WebDetail, account: String): Unit = synchronized(chapterLock) {
+        chapterCatalog.register(ref, detail.title, detail.toc.mapNotNull { it.chapterId })
+        if(chapterCatalog.files(ref).isNotEmpty()) retainBookDetail(ref, account, detail)
     }
 
     /** 只在管理页打开时恢复旧索引；利用目录里的章节 ID 和已知书籍做哈希精确匹配。 */
@@ -328,16 +394,30 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     }
 
     private fun recoverChapterCacheCatalog(extraRef: BookRef? = null) {
-        if(chapterCatalog.files(null).isEmpty()) return
+        val unknown = chapterCatalog.files(null)
+        if(unknown.isEmpty()) return
         val snapshot = state.value
-        val known = if(extraRef == null) snapshot.books.map { it.book.ref }.toSet() +
-            (snapshot.positions.keys + snapshot.readingHistory.keys).map(BookRef::fromKey) else setOf(extraRef)
+        val known = if(extraRef == null) chapterCatalog.knownBooks() + snapshot.books.map { it.book.ref } +
+            (snapshot.positions.keys + snapshot.readingHistory.keys + snapshot.notes.map { it.key }).map(BookRef::fromKey) else setOf(extraRef)
+        if(known.isEmpty()) return
         val titles = snapshot.readingHistory.mapValues { it.value.bookTitle } + snapshot.books.associate { it.book.ref.key to it.book.title }
         val ids = (snapshot.positions.values.map { it.chapterId } + snapshot.readingHistory.values.map { it.chapterId }).toMutableSet()
-        metadataDir.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.forEach { file ->
-            runCatching { appJson.decodeFromString<WebDetail>(file.readText(Charsets.UTF_8)) }
-                .getOrNull()?.toc?.mapNotNullTo(ids) { it.chapterId }
+        snapshot.notes.mapTo(ids) { it.chapterId }
+        snapshot.books.mapNotNullTo(ids) { it.book.cloudReading?.chapterId }
+        // 已有归属的正文也可能指向未识别的邻章。首次恢复时扫描一次，后续按哈希验证线索。
+        val directoryIds = legacyDirectoryIds ?: mutableSetOf<String>().also { found ->
+            chapterCatalog.collectLinkIds(found, ::readChapterFile)
+            unknown.mapTo(examinedLegacyFiles) { it.name }
+            metadataDir.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.forEach { file ->
+                runCatching { appJson.decodeFromString<WebDetail>(file.readText(Charsets.UTF_8)) }
+                    .getOrNull()?.toc?.mapNotNullTo(found) { it.chapterId }
+            }
+            legacyDirectoryIds = found
         }
+        for(file in unknown) if(examinedLegacyFiles.add(file.name)) {
+            readChapterFile(file)?.let { directoryIds.addAll(listOfNotNull(it.prevId, it.nextId)) }
+        }
+        ids += directoryIds
         chapterCatalog.recover(known.associateWith { titles[it.key].orEmpty() }, ids)
     }
 
@@ -361,12 +441,12 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
             mutableCacheGeneration.value += 1
             chapterRequests.invalidateBefore(mutableCacheGeneration.value)
         }
-        val files = chapterCatalog.files(ref)
+        val files = chapterCatalog.files(ref) + if(ref != null) offlineDetails.files(ref) else emptyList()
         try {
             for(file in files) {
                 AtomicFile(file).delete()
                 check(listOf(file, File(file.path + ".bak"), File(file.path + ".new")).none { it.exists() }) { "部分章节缓存未能清理，请重试" }
-                chapterMemory.remove(file.name)
+                forgetChapter(file.name)
                 chapterIndex.removed(file)
             }
             clearChapterFreshness(this, files.map { it.name }.toSet())
@@ -421,6 +501,18 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
 
     private fun loadDocumentIndex(id: String): LocalDocument =
         documentMemory[id] ?: documentStorage.index(id).also { documentMemory.put(id, it) }
+
+    internal suspend fun documentTocIndex(id: String): LocalDocument = withContext(Dispatchers.IO) {
+        val workContext = coroutineContext
+        synchronized(documentLock) {
+            val index = documentIndex(id)
+            if (index.format != "epub") return@synchronized index
+            val updated = documentStorage.recoverIllustrationIndex(index, persist = recoveryIssue.value == null,
+                source = documentSource(index.id, "epub")) { workContext.ensureActive() }
+            if (updated !== index) documentMemory.put(index.id, updated)
+            updated
+        }
+    }
 
     internal suspend fun restoreLocalShelfMetadata(books: List<BookCard>) = withContext(Dispatchers.IO) {
         if(books.isEmpty() || recoveryIssue.value != null) return@withContext
@@ -556,9 +648,13 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
 
     /** 清除可重新获取的网络缓存，并取消旧代次请求；已导入的本地文档独立保存。 */
     fun clearCache() = synchronized(chapterLock) {
+        legacyDirectoryIds = null
+        examinedLegacyFiles.clear()
+        legacyChapterCacheChecked = false
         mutableCacheGeneration.value += 1
         chapterRequests.invalidateBefore(mutableCacheGeneration.value)
         chapterMemory.clear()
+        chapterIllustrations.clear()
         cacheDir.listFiles()?.toList().orEmpty()
             .filter { it.isFile }.forEach { it.delete() }
         metadataCache.clear()
@@ -596,7 +692,8 @@ private fun chapterWeight(chapter: Chapter): Long = 128 + textWeight(chapter.tit
     paragraphsWeight(chapter.paragraphs) + paragraphsWeight(chapter.youdaoParagraphs) +
     paragraphsWeight(chapter.gptParagraphs) + paragraphsWeight(chapter.sakuraParagraphs) + localContentWeight(chapter.localContent)
 private fun documentWeight(document: LocalDocument): Long = 128 + textWeight(document.name) +
-    document.chapters.sumOf { 64 + textWeight(it.id) + textWeight(it.title) + paragraphsWeight(it.paragraphs) + localContentWeight(it.readingContent) } +
+    document.chapters.sumOf { 64 + textWeight(it.id) + textWeight(it.title) + paragraphsWeight(it.paragraphs) +
+        localContentWeight(it.readingContent) + 24L * it.illustrationParagraphs.orEmpty().size } +
     document.chapterFiles.entries.sumOf { 64 + textWeight(it.key) + textWeight(it.value) } +
     document.epubNavigationIds.sumOf { textWeight(it) } +
     document.epubNavigation.sumOf { 64 + textWeight(it.title) + textWeight(it.target?.chapterId) + textWeight(it.target?.fragment) }

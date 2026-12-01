@@ -30,6 +30,8 @@ import cc.novelia.app.ui.components.base.friendlyMessage
 import cc.novelia.app.ui.components.base.SectionTitle
 import cc.novelia.app.ui.components.base.rememberDebouncedQuery
 import cc.novelia.app.ui.components.book.rememberCachedChapterIds
+import cc.novelia.app.ui.components.book.CachedChapterStatus
+import cc.novelia.app.ui.components.book.ChapterStatus
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.motionClickable
@@ -63,6 +65,15 @@ import cc.novelia.app.ui.i18n.Icon
     val scope = rememberCoroutineScope()
     Box(modifier.fillMaxSize().testTag("reader-toc-pane")) {
         val toc = state.visibleNavigation(includeUnlisted)
+        if(ref.isWebNovel && (toc.isNullOrEmpty() || remember(toc) { toc.none { it.chapterId != null } })) {
+            val cached = rememberCachedChapterList(c, ref)
+            if(!cached.isNullOrEmpty()) {
+                CachedChapterList(c, ref, cached, retry = onRetry.takeUnless { state.loading }) { id ->
+                    onRead(TocItem(chapterId = id))
+                }
+                return@Box
+            }
+        }
         if(toc == null) {
             if(state.error != null && !state.loading) EmptyState("暂时无法加载目录", state.error.friendlyMessage(), action = "重试", onAction = onRetry)
             else Column(Modifier.align(Alignment.Center).testTag("reader-toc-loading"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -127,10 +138,12 @@ import cc.novelia.app.ui.i18n.Icon
                     else AppListItem(
                         headlineContent = { Text(item.title, color = if(active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
                         leadingContent = { Icon(if(active) Icons.Outlined.Bookmark else Icons.Outlined.Article, null) },
-                        supportingContent = if(active || (!ref.isLocal && id in cachedIds)) ({
-                            Text(listOfNotNull("正在阅读".takeIf { active },
-                                "可离线阅读".takeIf { !ref.isLocal && id in cachedIds }).joinToString(" · "))
-                        }) else null,
+                        supportingContent = when {
+                            item.epubHasIllustration -> ({ ChapterStatus(if (active) "正在阅读" else null, illustrated = true) })
+                            ref.isWebNovel && id in cachedIds -> ({ CachedChapterStatus(c.store, ref, id, reading = active) })
+                            active -> ({ Text("正在阅读") })
+                            else -> null
+                        },
                         modifier = Modifier.fillMaxWidth().padding(start = indent).testTag("reader-toc-chapter-$id").semantics { selected = active }.motionClickable { onRead(item) }
                     )
                 }
