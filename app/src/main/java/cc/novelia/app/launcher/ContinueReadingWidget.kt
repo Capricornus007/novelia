@@ -22,6 +22,7 @@ import cc.novelia.app.ui.theme.appColorScheme
 import cc.novelia.app.ui.components.book.bookRowStatus
 import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
+import coil3.request.allowHardware
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Scale
