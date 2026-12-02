@@ -21,8 +21,8 @@ import cc.novelia.app.startup.StartupAppearance
 import cc.novelia.app.ui.theme.appColorScheme
 import cc.novelia.app.ui.components.book.bookRowStatus
 import coil3.SingletonImageLoader
-import coil3.image.BitmapImage
-import coil3.image.DrawableImage
+import coil3.BitmapImage
+import coil3.DrawableImage
 import coil3.request.CachePolicy
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
