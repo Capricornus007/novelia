@@ -20,11 +20,11 @@ import cc.novelia.app.data.model.MONOCHROME_APP_THEME
 import cc.novelia.app.startup.StartupAppearance
 import cc.novelia.app.ui.theme.appColorScheme
 import cc.novelia.app.ui.components.book.bookRowStatus
-import coil.imageLoader
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import coil.size.Precision
-import coil.size.Scale
+import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -122,7 +122,7 @@ internal class ReadingWidgetUpdates(private val app: NoveliaApplication, private
                 .allowHardware(false).networkCachePolicy(CachePolicy.DISABLED).apply {
                     if (custom != null) memoryCacheKey("widget:${custom.file.absolutePath}:${custom.revision}")
                 }.build()
-            app.imageLoader.execute(request).drawable?.toBitmap()
+            SingletonImageLoader.get(app).execute(request).drawable?.toBitmap()
         }
         val intent = Intent(app, MainActivity::class.java).apply {
             action = if (card == null) DESKTOP_SHELF else DESKTOP_CONTINUE
