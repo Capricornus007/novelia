@@ -256,7 +256,6 @@ class MainActivity : ComponentActivity() {
                 cc.novelia.app.ui.reader.ReaderOrientation(reading,
                     appearance.bookOrientations[readingKey] ?: appearance.readerOrientation)
                 ObserveDownloadCelebrations(controller, route)
-                cc.novelia.app.ui.feedback.ObserveAppUpdates(controller, show = route?.startsWith("reader/") != true)
                 ObserveClipboardLinks(controller, externalLinkPending = desktop != null || link != null || sharedImages != null || sharedDocuments.isNotEmpty())
                 val roots = listOf("shelf", DISCOVER_ROUTE, COMMUNITY_ROUTE, "profile")
                 fun switchTab(target: String) { nav.switchRootTab(target) }
