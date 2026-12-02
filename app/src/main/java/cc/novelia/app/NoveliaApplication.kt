@@ -34,6 +34,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import cc.novelia.app.data.updates.UpdateWorker
 import cc.novelia.app.launcher.LauncherIconManager
+import cc.novelia.app.launcher.ReadingWidgetUpdates
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import okio.Path.Companion.toOkioPath
@@ -140,6 +141,7 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
         keywords.flushObservations()
     }
     internal val launcherIcons by lazy { LauncherIconManager(this) }
+    internal val readingWidgets by lazy { ReadingWidgetUpdates(this, applicationScope) }
 
     private fun novelChanged(mutation: cc.novelia.app.data.network.MetadataMutation) {
         uiResults.novelChanged(mutation)
@@ -155,12 +157,18 @@ class NoveliaApplication : Application(), SingletonImageLoader.Factory {
         } catch(_: Exception) { metadataCache.invalidate(mutation.timestamp) }
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        readingWidgets.refreshHosts()
+    }
+
     override fun onCreate() {
         super.onCreate()
         startupAppearance
         applicationScope.launch { store.state.map { it.interfaceLanguage }.distinctUntilChanged().collect { ZhLanguage.tag = it } }
         launcherIcons
         initialization
+        readingWidgets.refreshHosts()
         applicationScope.launch { store.cacheGeneration.collect { uiResults.clear() } }
         applicationScope.launch {
             initialization.await()

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/widget_cover_paper" />
+    <item>
+        <bitmap android:src="@drawable/launcher_xingchuan_green_artwork"
+            android:gravity="fill" android:filter="true" android:mipMap="true" />
+    </item>
+</layer-list>
