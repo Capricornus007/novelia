@@ -27,7 +27,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

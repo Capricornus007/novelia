@@ -22,7 +22,6 @@ import cc.novelia.app.data.model.ReaderThemePalette
 import cc.novelia.app.ui.components.base.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable internal fun ReaderThemeLibrary(current: ReaderThemePalette, onApply: (ReaderThemePalette) -> Unit) {

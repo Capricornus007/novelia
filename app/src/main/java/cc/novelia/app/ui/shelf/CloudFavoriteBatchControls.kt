@@ -25,7 +25,6 @@ import cc.novelia.app.ui.components.base.AppScrollColumn
 import cc.novelia.app.ui.components.base.AppSheet
 import cc.novelia.app.ui.components.base.MenuRow
 import cc.novelia.app.ui.components.base.TextPrompt
-import cc.novelia.app.ui.i18n.Text
 
 @Composable internal fun CloudSelectionDialog(
     selection: Map<String, BookCard>, onUnselect: (String) -> Unit, onDismiss: () -> Unit,

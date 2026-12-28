@@ -30,7 +30,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 internal data class HistoryRecord(

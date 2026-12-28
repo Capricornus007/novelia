@@ -30,7 +30,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable

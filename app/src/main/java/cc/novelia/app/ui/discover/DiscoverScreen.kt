@@ -60,7 +60,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable fun DiscoverScreen(c: AppController, initialQuery: String, initialCategory: Int? = null,

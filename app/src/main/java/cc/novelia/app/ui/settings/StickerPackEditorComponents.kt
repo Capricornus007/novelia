@@ -24,7 +24,6 @@ import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.theme.appRoundedCornerShape
 import coil3.compose.AsyncImage
 import java.io.File
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable

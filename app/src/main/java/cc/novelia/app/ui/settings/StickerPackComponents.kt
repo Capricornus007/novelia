@@ -20,7 +20,6 @@ import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.feedback.StickerIllustration
 import cc.novelia.app.ui.feedback.StickerPack
 import cc.novelia.app.ui.theme.appRoundedCornerShape
-import cc.novelia.app.ui.i18n.Text
 
 @Composable
 internal fun StickerBadge(text: String, highlighted: Boolean = false) {

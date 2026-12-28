@@ -1,11 +1,10 @@
 package cc.novelia.app.ui.i18n
 
-import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -13,14 +12,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.TextUnit
+import cc.novelia.app.data.model.FontLanguage
+import cc.novelia.app.ui.components.base.AppText
 
 /**
  * 應用內語言變體。
@@ -43,6 +44,10 @@ object ZhLanguage {
     }
 }
 
+/**
+ * 顯示層的 `Text` 入口：先經 [AppText] 做簡繁轉換與字體樣式，再交給 Material3。
+ * 這兩個多載與 `AppText` 保持同一組參數，所以呼叫端不論用哪一個都得到相同結果。
+ */
 @Composable
 fun Text(
     text: String,
@@ -62,10 +67,10 @@ fun Text(
     minLines: Int = 1,
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     style: TextStyle = LocalTextStyle.current,
+    language: FontLanguage? = null,
 ) {
-    val traditional = localTraditional()
-    MaterialText(
-        text = ZhLanguage.localize(text, traditional),
+    AppText(
+        text = text,
         modifier = modifier,
         color = color,
         fontSize = fontSize,
@@ -82,10 +87,10 @@ fun Text(
         minLines = minLines,
         onTextLayout = onTextLayout,
         style = style,
+        language = language,
     )
 }
 
-/** 保留富文字的連結、樣式與行內內容範圍，只轉換顯示文字。 */
 @Composable
 fun Text(
     text: AnnotatedString,
@@ -103,13 +108,57 @@ fun Text(
     softWrap: Boolean = true,
     maxLines: Int = Int.MAX_VALUE,
     minLines: Int = 1,
-    inlineContent: Map<String, InlineTextContent> = mapOf(),
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     style: TextStyle = LocalTextStyle.current,
+    language: FontLanguage? = null,
 ) {
+    AppText(
+        text = text,
+        modifier = modifier,
+        color = color,
+        fontSize = fontSize,
+        fontStyle = fontStyle,
+        fontWeight = fontWeight,
+        fontFamily = fontFamily,
+        letterSpacing = letterSpacing,
+        textDecoration = textDecoration,
+        textAlign = textAlign,
+        lineHeight = lineHeight,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        onTextLayout = onTextLayout,
+        style = style,
+        language = language,
+    )
+}
+
+/** 把一般字串轉成目前介面語言；`AppText` 用。 */
+@Composable
+fun rememberLocalizedText(text: String): String {
     val traditional = localTraditional()
-    val localized = buildAnnotatedString {
-        // 逐段轉換整句，按新長度重算樣式、連結及行內內容的區間。
+    return remember(text, traditional) { ZhLanguage.localize(text, traditional) }
+}
+
+/** 富文字版本：保留連結、樣式與段落區間，只轉換顯示文字。 */
+@Composable
+fun rememberLocalizedAnnotated(text: AnnotatedString): AnnotatedString {
+    val traditional = localTraditional()
+    return remember(text, traditional) { localizeAnnotated(text, traditional) }
+}
+
+/** 非 Compose 字串（通知、Toast 等）用；沒有 CompositionLocal 時退回系統語言判斷。 */
+fun localizedText(text: String): String {
+    val locale = java.util.Locale.getDefault()
+    val systemTraditional = locale.language == "zh" &&
+        (locale.country == "TW" || locale.country == "HK" || locale.country == "MO")
+    return ZhLanguage.localize(text, ZhLanguage.isTraditional(systemTraditional))
+}
+
+/** 逐段轉換整句，按新長度重算樣式、連結及行內內容的區間。 */
+private fun localizeAnnotated(text: AnnotatedString, traditional: Boolean): AnnotatedString =
+    buildAnnotatedString {
         val spans = text.spanStyles
         val paragraphs = text.paragraphStyles
         val annotations = text.getStringAnnotations(0, text.length)
@@ -131,27 +180,6 @@ fun Text(
                 .forEach { addStringAnnotation(it.tag, it.item, outputStart, outputEnd) }
         }
     }
-    MaterialText(
-        text = localized,
-        modifier = modifier,
-        color = color,
-        fontSize = fontSize,
-        fontStyle = fontStyle,
-        fontWeight = fontWeight,
-        fontFamily = fontFamily,
-        letterSpacing = letterSpacing,
-        textDecoration = textDecoration,
-        textAlign = textAlign,
-        lineHeight = lineHeight,
-        overflow = overflow,
-        softWrap = softWrap,
-        maxLines = maxLines,
-        minLines = minLines,
-        inlineContent = inlineContent,
-        onTextLayout = onTextLayout ?: {},
-        style = style,
-    )
-}
 
 /** 讓所有呼叫端在同一個組合週期看到同一個布林值。 */
 @Composable
@@ -161,12 +189,4 @@ private fun localTraditional(): Boolean {
     val systemTraditional = locale.language == "zh" &&
         (locale.country == "TW" || locale.country == "HK" || locale.country == "MO")
     return ZhLanguage.isTraditional(systemTraditional)
-}
-
-/** 非 Compose 字串（通知、Toast 等）用；沒有 CompositionLocal 時退回系統語言判斷。 */
-fun localizedText(text: String): String {
-    val locale = java.util.Locale.getDefault()
-    val systemTraditional = locale.language == "zh" &&
-        (locale.country == "TW" || locale.country == "HK" || locale.country == "MO")
-    return ZhLanguage.localize(text, ZhLanguage.isTraditional(systemTraditional))
 }

@@ -11,6 +11,8 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.TextUnit
 import cc.novelia.app.data.model.FontLanguage
+import cc.novelia.app.ui.i18n.rememberLocalizedAnnotated
+import cc.novelia.app.ui.i18n.rememberLocalizedText
 import cc.novelia.app.ui.theme.LocalInterfaceFaces
 
 @Composable internal fun AppText(text: String, modifier: Modifier = Modifier,
@@ -21,13 +23,14 @@ import cc.novelia.app.ui.theme.LocalInterfaceFaces
     softWrap: Boolean = true, maxLines: Int = Int.MAX_VALUE, minLines: Int = 1,
     onTextLayout: ((TextLayoutResult) -> Unit)? = null, style: TextStyle = LocalTextStyle.current,
     language: FontLanguage? = null) {
+    val localized = rememberLocalizedText(text)
     val faces = LocalInterfaceFaces.current
-    if (fontFamily != null || !faces.needsInterfaceStyles(text, language)) {
-        Text(text, modifier, color = color, fontSize = fontSize, fontStyle = fontStyle, fontWeight = fontWeight,
+    if (fontFamily != null || !faces.needsInterfaceStyles(localized, language)) {
+        Text(localized, modifier, color = color, fontSize = fontSize, fontStyle = fontStyle, fontWeight = fontWeight,
             fontFamily = fontFamily, letterSpacing = letterSpacing, textDecoration = textDecoration, textAlign = textAlign,
             lineHeight = lineHeight, overflow = overflow, softWrap = softWrap, maxLines = maxLines, minLines = minLines, onTextLayout = onTextLayout, style = style)
     } else {
-        val styled = remember(text, faces, language) { faces.interfaceText(text, language) }
+        val styled = remember(localized, faces, language) { faces.interfaceText(localized, language) }
         Text(styled, modifier, color = color, fontSize = fontSize, fontStyle = fontStyle, fontWeight = fontWeight,
             fontFamily = fontFamily, letterSpacing = letterSpacing, textDecoration = textDecoration, textAlign = textAlign,
             lineHeight = lineHeight, overflow = overflow, softWrap = softWrap, maxLines = maxLines, minLines = minLines, onTextLayout = onTextLayout ?: {}, style = style)
@@ -42,9 +45,10 @@ import cc.novelia.app.ui.theme.LocalInterfaceFaces
     softWrap: Boolean = true, maxLines: Int = Int.MAX_VALUE, minLines: Int = 1,
     onTextLayout: ((TextLayoutResult) -> Unit)? = null, style: TextStyle = LocalTextStyle.current,
     language: FontLanguage? = null) {
+    val localized = rememberLocalizedAnnotated(text)
     val faces = LocalInterfaceFaces.current
-    val styled = remember(text, faces, fontFamily, language) {
-        if (fontFamily != null || !faces.needsInterfaceStyles(text, language)) text else faces.style(text, language)
+    val styled = remember(localized, faces, fontFamily, language) {
+        if (fontFamily != null || !faces.needsInterfaceStyles(localized, language)) localized else faces.style(localized, language)
     }
     Text(styled, modifier, color = color, fontSize = fontSize, fontStyle = fontStyle, fontWeight = fontWeight,
             fontFamily = fontFamily, letterSpacing = letterSpacing, textDecoration = textDecoration, textAlign = textAlign,

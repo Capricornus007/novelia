@@ -23,7 +23,6 @@ import cc.novelia.app.ui.components.base.LocalInAppSheet
 import cc.novelia.app.ui.components.base.PanelChoiceRow
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.appRoundedCornerShape
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.theme.monochromeBorder
 

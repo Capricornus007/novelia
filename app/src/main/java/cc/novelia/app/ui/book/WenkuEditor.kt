@@ -34,7 +34,6 @@ import cc.novelia.app.ui.markdown.rememberDraftPersistence
 import cc.novelia.app.ui.navigation.AppController
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable fun WenkuEditorScreen(c: AppController, id: String? = null) {

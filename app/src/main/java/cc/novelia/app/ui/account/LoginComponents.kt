@@ -38,7 +38,6 @@ import cc.novelia.app.ui.components.base.AppScrollColumn
 import cc.novelia.app.ui.components.base.FilterPanelExpandIcon
 import cc.novelia.app.ui.feedback.StickerCompanion
 import cc.novelia.app.ui.theme.appRoundedCornerShape
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedClickable
 import cc.novelia.app.ui.i18n.localizedSemantics

@@ -34,7 +34,6 @@ import cc.novelia.app.ui.components.book.bookmarkIconMotion
 import cc.novelia.app.ui.shelf.BookFavoriteState
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.appReducedMotion
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

@@ -23,7 +23,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.util.lerp
 import cc.novelia.app.data.model.DownloadEntry
 import cc.novelia.app.ui.theme.appReducedMotion
@@ -67,7 +67,7 @@ internal fun DownloadStatusIcon(status: String, modifier: Modifier, animateIniti
         }
         fun phase(start: Float, end: Float) = ((p - start) / (end - start)).coerceIn(0f, 1f)
         val fill = phase(.47f, .72f)
-        val ink = lerp(colors.primary, colors.onPrimary, fill)
+        val ink = lerpColor(colors.primary, colors.onPrimary, fill)
         val bounce = when {
             p < .43f -> 1f
             p < .57f -> lerp(1f, .91f, phase(.43f, .57f))
@@ -84,7 +84,7 @@ internal fun DownloadStatusIcon(status: String, modifier: Modifier, animateIniti
             translate(center.x - 16f * unit, center.y - 16f * unit)
             scale(unit, unit, pivot = Offset.Zero)
         }) {
-            drawCircle(lerp(colors.primaryContainer, colors.primary, fill), 14.5f, Offset(16f, 16f))
+            drawCircle(lerpColor(colors.primaryContainer, colors.primary, fill), 14.5f, Offset(16f, 16f))
             val shaft = 1f - phase(.27f, .50f)
             if(shaft > 0f) {
                 val tip = Offset(16f, 18.8f + dy)

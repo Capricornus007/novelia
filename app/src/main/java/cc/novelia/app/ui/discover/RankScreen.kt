@@ -31,7 +31,6 @@ import cc.novelia.app.ui.components.base.PageControls
 import cc.novelia.app.ui.components.base.Screen
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.theme.MotionContent
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 private val kakuyomuGenres = listOf("综合", "异世界幻想", "现代幻想", "科幻", "恋爱", "浪漫喜剧", "现代戏剧", "恐怖", "推理", "散文·纪实", "历史·时代·传奇", "创作论·评论", "诗·童话·其他")

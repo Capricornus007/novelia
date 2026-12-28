@@ -19,7 +19,6 @@ import cc.novelia.app.data.sync.pendingBookKey
 import cc.novelia.app.ui.navigation.AppController
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedSemantics
 
 internal enum class BookSyncPhase { Pending, Syncing, Failed, LoginRequired }

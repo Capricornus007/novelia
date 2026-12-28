@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.community.ForumCategory
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
-import cc.novelia.app.ui.i18n.Text
 
 @Composable internal fun ForumCategoryTabs(categories: List<ForumCategory>, selected: String, onSelect: (String) -> Unit) {
     val index = categories.indexOfFirst { it.slug == selected }.coerceAtLeast(0)

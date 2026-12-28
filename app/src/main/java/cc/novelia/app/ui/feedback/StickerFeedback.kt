@@ -51,7 +51,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import cc.novelia.app.ui.i18n.Icon
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedClickable
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.i18n.localizedText

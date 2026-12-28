@@ -23,7 +23,6 @@ import androidx.compose.ui.zIndex
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.data.model.ReaderStatusItems
 import cc.novelia.app.ui.components.base.*
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.theme.LocalEInkMode
 import cc.novelia.app.ui.theme.LocalThemePreset

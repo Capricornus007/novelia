@@ -35,7 +35,6 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 private enum class EditorTab(val label: String) { Colors("配色"), Background("背景"), Bars("顶栏与底栏") }

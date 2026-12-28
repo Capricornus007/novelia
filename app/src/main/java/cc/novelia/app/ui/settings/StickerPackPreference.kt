@@ -20,7 +20,6 @@ import cc.novelia.app.ui.account.ProfileSectionTitle
 import cc.novelia.app.ui.feedback.StickerPack
 import cc.novelia.app.ui.feedback.StickerPacks
 import cc.novelia.app.ui.feedback.asStickerPack
-import cc.novelia.app.ui.i18n.Text
 
 @Composable
 internal fun StickerPackPreference(store: StickerPackStore, selectedId: String, onOpen: () -> Unit) {

@@ -14,7 +14,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.network.isRemoteImage
 import coil3.request.ImageRequest
-import cc.novelia.app.ui.i18n.Text
 
 /** 在线正文和下载 EPUB 共用；长链接可滚动、复制，并为重试按钮保留空间。 */
 @Composable internal fun IllustrationLoadError(

@@ -50,7 +50,6 @@ import cc.novelia.app.ui.feedback.StickerAccent
 import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.theme.appControlShape
 import cc.novelia.app.ui.theme.isMonochromeTheme
 import cc.novelia.app.ui.theme.monochromeDivider

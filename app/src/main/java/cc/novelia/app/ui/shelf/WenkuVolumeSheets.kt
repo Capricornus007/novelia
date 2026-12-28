@@ -31,7 +31,6 @@ import cc.novelia.app.ui.components.base.AppSheet
 import cc.novelia.app.ui.components.book.BookCover
 import cc.novelia.app.ui.components.book.BookReadingProgressBar
 import cc.novelia.app.ui.components.book.bookRowStatus
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable internal fun MountedVolumeRow(

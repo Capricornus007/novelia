@@ -42,7 +42,6 @@ import java.util.Date
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedClickable
 import cc.novelia.app.ui.i18n.localizedSemantics
 

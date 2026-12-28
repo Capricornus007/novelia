@@ -48,7 +48,6 @@ import cc.novelia.app.ui.components.base.AppScrollColumn
 import cc.novelia.app.ui.theme.readerColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

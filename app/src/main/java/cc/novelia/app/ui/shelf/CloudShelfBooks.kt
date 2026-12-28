@@ -22,7 +22,6 @@ import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.components.book.BookRow
 import cc.novelia.app.ui.components.book.bookOpenAction
 import cc.novelia.app.ui.components.book.bookRowStatus
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedSemantics
 
 /** 列表只负责选择交互；云端请求和待同步操作仍由账户层管理。 */

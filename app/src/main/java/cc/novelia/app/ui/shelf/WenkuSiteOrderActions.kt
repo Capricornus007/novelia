@@ -21,7 +21,6 @@ import cc.novelia.app.ui.book.DetailDivider
 import cc.novelia.app.ui.book.DetailExpandRow
 import cc.novelia.app.ui.book.DetailRowValue
 import cc.novelia.app.ui.navigation.AppController
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.theme.motionClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

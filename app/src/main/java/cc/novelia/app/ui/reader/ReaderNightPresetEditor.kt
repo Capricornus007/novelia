@@ -36,7 +36,6 @@ import cc.novelia.app.ui.theme.LocalReaderBrightnessPreview
 import cc.novelia.app.ui.theme.nightReaderColors
 import kotlinx.serialization.encodeToString
 import kotlin.math.roundToInt
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

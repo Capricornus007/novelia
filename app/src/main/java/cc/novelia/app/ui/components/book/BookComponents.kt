@@ -54,7 +54,6 @@ import coil3.request.ImageRequest
 import cc.novelia.app.ui.components.base.AppChipFlowRow
 import cc.novelia.app.ui.components.base.AppSelectionChip
 import cc.novelia.app.ui.components.keywords.KeywordEditorDialog
-import cc.novelia.app.ui.i18n.Text
 
 @Composable fun TagList(tags: List<String>, c: AppController) {
     BookTags(tags, c, Modifier.padding(horizontal = 20.dp), warnings = null)

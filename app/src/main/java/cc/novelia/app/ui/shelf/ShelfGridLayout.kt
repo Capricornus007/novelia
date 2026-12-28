@@ -39,7 +39,6 @@ import cc.novelia.app.ui.components.book.bookCoverTransition
 import cc.novelia.app.ui.components.book.bookTitleTransition
 import cc.novelia.app.ui.theme.*
 import kotlin.math.abs
-import cc.novelia.app.ui.i18n.Text
 
 @Composable internal fun shelfGridColumns(width: Dp, density: ShelfGridDensity): Int {
     val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)

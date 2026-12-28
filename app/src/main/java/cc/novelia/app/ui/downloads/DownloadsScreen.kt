@@ -60,7 +60,6 @@ import cc.novelia.app.files.exporting.downloadArchiveBooks
 import cc.novelia.app.data.storage.hashName
 import cc.novelia.app.files.exporting.bookFileMimeType
 import cc.novelia.app.files.importing.importDownloadedDocument
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable fun DownloadsScreen(c: AppController) {

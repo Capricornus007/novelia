@@ -44,11 +44,9 @@ import cc.novelia.app.ui.components.media.RecoveringAsyncImage as AsyncImage
 import coil3.request.ImageRequest
 import kotlin.math.roundToInt
 import cc.novelia.app.ui.components.base.AppDialog
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.i18n.localizedText
-import cc.novelia.app.ui.components.base.AppDropdownMenu
 import cc.novelia.app.ui.feedback.StickerSnackbarHost
 import kotlin.math.abs
 

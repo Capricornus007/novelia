@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.em
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.reader.*
 import kotlin.math.roundToInt
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedCombinedClickable
 
 

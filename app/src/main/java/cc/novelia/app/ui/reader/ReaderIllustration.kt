@@ -24,7 +24,6 @@ import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.components.media.RecoveringAsyncImage as AsyncImage
 import coil3.request.ImageRequest
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedCombinedClickable
 
 @Composable internal fun ReaderIllustration(model: Any, foreground: Color, description: String? = null,

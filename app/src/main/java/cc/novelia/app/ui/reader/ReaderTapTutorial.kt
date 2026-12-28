@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import cc.novelia.app.reader.ReaderTapZoneMap
 import cc.novelia.app.ui.components.base.AppIconButton
 import cc.novelia.app.ui.components.base.AppTextButton
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

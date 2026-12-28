@@ -35,7 +35,6 @@ import cc.novelia.app.ui.components.base.MenuRow
 import cc.novelia.app.ui.account.ProfileDetailScreen
 import cc.novelia.app.ui.components.base.rememberDebouncedQuery
 import cc.novelia.app.ui.navigation.AppController
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable fun NotesScreen(c: AppController) {

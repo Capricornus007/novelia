@@ -27,7 +27,6 @@ import cc.novelia.app.data.community.ForumRules
 import cc.novelia.app.data.community.ForumTag
 import cc.novelia.app.ui.components.base.appHorizontalScroll
 import cc.novelia.app.ui.theme.LocalEInkMode
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

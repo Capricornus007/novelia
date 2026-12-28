@@ -24,7 +24,6 @@ import cc.novelia.app.ui.theme.LocalReaderBrightnessPreview
 import cc.novelia.app.ui.theme.hasReaderLightSensor
 import cc.novelia.app.ui.theme.appRoundedCornerShape
 import kotlin.math.roundToInt
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable internal fun ReaderNightPreferences(settings: ReaderSettings, onEditPreset: () -> Unit,

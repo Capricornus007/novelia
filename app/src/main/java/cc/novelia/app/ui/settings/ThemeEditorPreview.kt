@@ -26,7 +26,6 @@ import cc.novelia.app.data.model.ThemePreset
 import cc.novelia.app.ui.theme.*
 import java.io.File
 import kotlinx.coroutines.delay
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.i18n.localizedClickable

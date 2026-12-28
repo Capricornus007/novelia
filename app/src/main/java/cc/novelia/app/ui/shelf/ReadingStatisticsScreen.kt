@@ -27,7 +27,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedClearAndSetSemantics
 

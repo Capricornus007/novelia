@@ -32,7 +32,6 @@ import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.appShape
 import cc.novelia.app.ui.components.base.AppLazyColumn
 import cc.novelia.app.ui.components.base.AppSheet
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedClickable
 

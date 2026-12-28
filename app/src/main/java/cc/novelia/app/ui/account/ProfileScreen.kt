@@ -54,7 +54,6 @@ import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.theme.LocalEInkMode
 import cc.novelia.app.ui.theme.isMonochromeTheme
 import cc.novelia.app.ui.theme.appReducedMotion
-import cc.novelia.app.ui.i18n.Text
 
 @Composable fun ProfileScreen(c: AppController) {
     val profile by c.session.profile.collectAsStateWithLifecycle()

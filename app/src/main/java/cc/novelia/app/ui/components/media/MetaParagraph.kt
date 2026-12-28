@@ -12,7 +12,6 @@ import cc.novelia.app.data.model.FontLanguage
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.ui.components.base.SectionTitle
-import cc.novelia.app.ui.i18n.Text
 
 @Composable fun MetaParagraph(label: String, text: String, language: FontLanguage? = null) = MetaParagraph(label, AnnotatedString(text), language)
 

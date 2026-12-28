@@ -17,7 +17,6 @@ import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.AppTextField
 import cc.novelia.app.ui.components.base.ChoiceRow
 import cc.novelia.app.ui.account.ProfileMenuRow
-import cc.novelia.app.ui.i18n.Text
 
 @Composable internal fun KeywordLimitPreference(limit: Int?, entryCount: Int, onSave: (Int?) -> Unit) {
     var custom by rememberSaveable(limit) { mutableStateOf(limit != null) }

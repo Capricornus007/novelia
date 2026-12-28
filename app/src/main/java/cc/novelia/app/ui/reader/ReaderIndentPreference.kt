@@ -27,7 +27,6 @@ import cc.novelia.app.ui.components.base.AppAlertDialog
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.theme.appRoundedCornerShape
 import cc.novelia.app.ui.theme.motionClickable
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

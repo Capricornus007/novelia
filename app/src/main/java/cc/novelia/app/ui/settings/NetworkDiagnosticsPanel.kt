@@ -37,7 +37,6 @@ import cc.novelia.app.data.model.SquareCornerTarget
 import cc.novelia.app.ui.theme.useSquareCorners
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.appRoundedCornerShape
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

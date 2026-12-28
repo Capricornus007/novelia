@@ -21,7 +21,6 @@ import cc.novelia.app.ui.account.*
 import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.navigation.AppController
 import kotlin.math.roundToInt
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

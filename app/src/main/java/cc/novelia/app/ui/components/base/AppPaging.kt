@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.pageDown
 import androidx.compose.ui.semantics.pageUp
-import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.semantics.scrollBy as semanticsScrollBy
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
@@ -38,7 +38,6 @@ import cc.novelia.app.ui.theme.LocalEInkMode
 import cc.novelia.app.ui.theme.LocalScreenPageButtons
 import kotlin.math.abs
 import kotlinx.coroutines.launch
-import cc.novelia.app.ui.i18n.Text
 
 /** 翻屏时保留少量上一屏内容，防止跳过边缘被截开的文字行或卡片。 */
 internal fun screenPageDistance(viewport: Int, overlap: Float): Float =
@@ -177,7 +176,7 @@ internal class SheetEndOverscrollConnection(private val canScrollForward: () -> 
     val latestScroll by rememberUpdatedState(scroll)
     return this
         .semantics {
-            scrollBy { x, y ->
+            semanticsScrollBy { x, y ->
                 val amount = if(horizontal) x else y
                 // 焦点或无障碍请求可能只显露输入框的一部分，应精确跳到请求位置。
                 if(amount != 0f) latestScroll(amount)

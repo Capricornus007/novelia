@@ -23,7 +23,6 @@ import cc.novelia.app.ui.components.base.FilterCountLabel
 import cc.novelia.app.ui.components.base.LayoutToggleButton
 import cc.novelia.app.ui.components.base.QuickFilter
 import cc.novelia.app.ui.components.base.QuickFilterButton
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

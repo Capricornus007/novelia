@@ -27,7 +27,6 @@ import cc.novelia.app.ui.theme.appRoundedCornerShape
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable

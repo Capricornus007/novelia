@@ -29,7 +29,6 @@ import cc.novelia.app.ui.components.base.AppSlider
 import cc.novelia.app.ui.theme.themeRgb
 import cc.novelia.app.ui.theme.appReducedMotion
 import kotlin.math.roundToInt
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 

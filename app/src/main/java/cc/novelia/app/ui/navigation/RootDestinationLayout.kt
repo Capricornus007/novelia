@@ -35,7 +35,6 @@ import cc.novelia.app.ui.theme.isMonochromeTheme
 import cc.novelia.app.ui.theme.monochromeDivider
 import cc.novelia.app.ui.theme.pageContainerColor
 import cc.novelia.app.ui.theme.themeBarBackground
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 /** 根页面内的选择操作栏接管手机底部导航，不影响其他路由或平板侧栏。 */

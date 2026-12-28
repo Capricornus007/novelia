@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.LocalAmoledBlack
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.theme.DefaultShapes
 import cc.novelia.app.ui.theme.appBottomSheetShape
 import cc.novelia.app.ui.theme.appPanelShape

@@ -26,7 +26,6 @@ import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.theme.appRoundedCornerShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 @Composable fun SystemTtsSettingsScreen(c: AppController) {
