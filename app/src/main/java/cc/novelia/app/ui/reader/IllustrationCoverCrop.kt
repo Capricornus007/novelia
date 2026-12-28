@@ -38,7 +38,6 @@ import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.size.Scale
 import cc.novelia.app.ui.feedback.StickerSnackbarHost
-import coil.imageLoader
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
