@@ -1434,7 +1434,7 @@ import cc.novelia.app.ui.i18n.localizedText
                     val displayedParagraphs = displayed.paragraphs.orEmpty()
                     val displayedAnnotations = annotationsByChapter[displayed].orEmpty()
                     item("${displayed.id}|title", contentType = "title") {
-                        Column(Modifier.fillMaxWidth().clickable(
+                        Column(Modifier.fillMaxWidth().localizedClickable(
                             interactionSource = remember { MutableInteractionSource() }, indication = null,
                             onClickLabel = "显示或收起阅读工具栏", onClick = tapNavigation::click)) {
                             if (displayed === sections.first() && previousBoundary?.failure != null) {
