@@ -67,8 +67,8 @@ import cc.novelia.app.ui.theme.isMonochromeTheme
     }, reducedMotion, "keyword outline")
     AppSelectionChip(state != KeywordSelectionState.Unselected, onClick,
         label = { KeywordLabel(label, state == KeywordSelectionState.Excluded, maxLines, reducedMotion) },
-        modifier = modifier.semantics {
-            stateDescription = when(state) {
+        modifier = modifier.localizedSemantics { l ->
+            stateDescription = l(when(state) {
                 KeywordSelectionState.Unselected -> "未选择"
                 KeywordSelectionState.Included -> "已包含"
                 KeywordSelectionState.Excluded -> "已排除"

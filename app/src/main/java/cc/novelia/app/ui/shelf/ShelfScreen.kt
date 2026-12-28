@@ -558,7 +558,6 @@ import kotlinx.coroutines.withContext
                     if(deleted.isNotEmpty()) c.message("已移出 ${refs.size} 本书，并删除 ${deleted.size} 份本地副本")
                     else if(c.notices.showSnackbar("已移出 ${refs.size} 本书", actionLabel = "撤销", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed)
                         c.store.update { restoreRemovedShelfBooks(it, previous, refs) }
-                    }
                 } finally { batchWorking = false }
             }
         }
