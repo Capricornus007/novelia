@@ -1,11 +1,10 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package cc.novelia.app.ui.components.base
 
-import cc.novelia.app.ui.theme.DefaultShapes
-import cc.novelia.app.ui.theme.appPanelShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
@@ -41,11 +40,14 @@ import cc.novelia.app.ui.i18n.Text
     showRefreshIndicator: Boolean = true,
     loadInitialResult: (suspend () -> T?)? = null,
     unavailableContent: (@Composable (loading: Boolean, retry: () -> Unit) -> Unit)? = null,
+    loadingContent: (@Composable (label: String) -> Unit)? = null,
     content: @Composable (T, () -> Unit) -> Unit) {
     var refresh by remember(key) { mutableIntStateOf(0) }
     var result by remember(key) { mutableStateOf<Result<T>?>(initialResult?.let { Result.success(it) }) }
     var loading by remember(key) { mutableStateOf(initialResult == null) }
     var refreshError by remember(key) { mutableStateOf<Exception?>(null) }
+    // 收起提示仍保留失败原因，网络恢复后可以继续自动重试。
+    var refreshErrorDismissed by remember(key) { mutableStateOf(false) }
     var skipInitialLoad by remember(key) { mutableStateOf(initialResult != null && !refreshOnEnter) }
     val currentLoad by rememberUpdatedState(load)
     val currentInitialLoad by rememberUpdatedState(loadInitialResult)
@@ -53,6 +55,7 @@ import cc.novelia.app.ui.i18n.Text
         if (skipInitialLoad) { skipInitialLoad = false; return@LaunchedEffect }
         loading = true
         refreshError = null
+        refreshErrorDismissed = false
         try {
             if(result == null) currentInitialLoad?.invoke()?.let {
                 currentCoroutineContext().ensureActive()
@@ -84,7 +87,15 @@ import cc.novelia.app.ui.i18n.Text
         val current = result
         when {
             current?.isSuccess != true && unavailableContent != null -> unavailableContent(loading, retry)
-            current == null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) { if(!appReducedMotion()) CircularProgressIndicator(); Text(loadingLabel, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            current == null && loadingContent != null -> loadingContent(loadingLabel)
+            current == null -> Column(
+                Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if(!reducedMotion) AppLoadingIndicator()
+                Text(loadingLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             current.isFailure -> if(loading) { Text(loadingLabel, Modifier.align(Alignment.Center)) } else EmptyState("暂时无法加载", current.exceptionOrNull().friendlyMessage(), Icons.Outlined.CloudOff, "重试", retry, sticker = Sticker.Concerned)
             else -> {
                 // 刷新时保留原组合，使列表位置和编辑器状态得以延续。
@@ -93,8 +104,14 @@ import cc.novelia.app.ui.i18n.Text
                 }
                 if(showRefreshIndicator) {
                     if(canPull && !reducedMotion) {
-                        PullToRefreshDefaults.Indicator(isRefreshing = loading, state = pullState,
-                            modifier = Modifier.align(Alignment.TopCenter))
+                        if(loading) PullToRefreshDefaults.IndicatorBox(
+                            state = pullState, isRefreshing = true, modifier = Modifier.align(Alignment.TopCenter),
+                            containerColor = PullToRefreshDefaults.indicatorContainerColor,
+                        ) {
+                            RefreshDroplets()
+                        } else PullToRefreshDefaults.Indicator(
+                            isRefreshing = false, state = pullState, modifier = Modifier.align(Alignment.TopCenter),
+                        )
                     } else if(loading) {
                         if(reducedMotion) Text("正在刷新…", Modifier.align(Alignment.TopCenter))
                         else AppLinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
@@ -104,14 +121,11 @@ import cc.novelia.app.ui.i18n.Text
                         }
                     }
                 }
-                refreshError?.let { error ->
-                    MotionContent(error, Modifier.align(Alignment.BottomCenter).padding(12.dp)) {
-                        Snackbar(modifier = Modifier.heightIn(min = 64.dp), action = { AppTextButton(onClick = retry) { Text("重试") } },
-                            shape = appPanelShape(DefaultShapes.extraSmall)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StickerAccent(Sticker.Concerned, error, Modifier.size(40.dp))
-                                Text("刷新未完成：${error.friendlyMessage()}", Modifier.weight(1f))
-                            }
+                refreshError?.takeUnless { refreshErrorDismissed }?.let { error ->
+                    MotionContent(error, Modifier.align(Alignment.BottomCenter)) {
+                        AppSnackbar("刷新未完成：${error.friendlyMessage()}", "重试", retry,
+                            onDismiss = { refreshErrorDismissed = true }, dismissLabel = "关闭刷新失败提示") {
+                            StickerAccent(Sticker.Concerned, error, Modifier.size(40.dp))
                         }
                     }
                 }

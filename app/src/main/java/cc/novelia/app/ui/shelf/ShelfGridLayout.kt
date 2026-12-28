@@ -1,22 +1,20 @@
 package cc.novelia.app.ui.shelf
 
+import cc.novelia.app.data.model.displayLanguage
 import androidx.compose.animation.*
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ViewList
-import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -33,18 +31,15 @@ import cc.novelia.app.data.model.ShelfGridDensity
 import cc.novelia.app.data.model.ShelfGridStyle
 import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.components.book.BookCover
+import cc.novelia.app.ui.components.book.ClassicBookCover
 import cc.novelia.app.ui.components.book.BookRowStatus
 import cc.novelia.app.ui.components.book.BookReadingProgressBar
+import cc.novelia.app.ui.components.book.BookTransitionGroup
+import cc.novelia.app.ui.components.book.bookCoverTransition
+import cc.novelia.app.ui.components.book.bookTitleTransition
 import cc.novelia.app.ui.theme.*
 import kotlin.math.abs
 import cc.novelia.app.ui.i18n.Text
-
-@Composable internal fun ShelfLayoutToggle(grid: Boolean, onToggle: () -> Unit, prefix: String) {
-    AppIconButton(onToggle, Modifier.size(48.dp).testTag("$prefix-layout-toggle").localizedSemantics { l ->
-        stateDescription = l(if(grid) "网格布局" else "列表布局")
-    }) { Icon(if(grid) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
-        if(grid) "切换为列表布局" else "切换为网格布局") }
-}
 
 @Composable internal fun shelfGridColumns(width: Dp, density: ShelfGridDensity): Int {
     val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
@@ -56,15 +51,18 @@ import cc.novelia.app.ui.i18n.Text
 @Composable internal fun compactShelfGridCards(width: Dp, columns: Int): Boolean =
     (width - 40.dp - 12.dp * (columns - 1)) / columns < 120.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
 
-@Composable internal fun ShelfLayoutTransition(grid: Boolean, modifier: Modifier = Modifier,
+@Composable internal fun ShelfLayoutTransition(grid: Boolean, modifier: Modifier = Modifier, active: Boolean = true,
     content: @Composable (Boolean) -> Unit) {
     Box(modifier) {
-        if(appReducedMotion()) content(grid)
+        if(appReducedMotion()) BookTransitionGroup(false) { content(grid) }
         else AnimatedContent(grid, Modifier.fillMaxSize(), transitionSpec = {
             ((fadeIn(tween(AppMotion.Panel, delayMillis = 40)) + scaleIn(tween(AppMotion.Panel), initialScale = .96f)) togetherWith
                 (fadeOut(tween(AppMotion.Exit)) + scaleOut(tween(AppMotion.Exit), targetScale = .98f)))
                 .using(SizeTransform(clip = false))
-        }, label = "shelf-layout") { content(it) }
+        }, label = "shelf-layout") { showGrid ->
+            // 邻页和退场布局可能同时显示同一本书，只有当前视图参与详情转场。
+            BookTransitionGroup(active && showGrid == grid) { content(showGrid) }
+        }
     }
 }
 
@@ -90,15 +88,32 @@ internal class ShelfLayoutState(val list: LazyListState, val grid: LazyListState
     val state = remember(listState, gridState) { ShelfLayoutState(listState, gridState) }
     var previousGrid by remember { mutableStateOf(grid) }
     var previousColumns by remember { mutableIntStateOf(columns) }
-    LaunchedEffect(grid, columns) {
+    var listAnchor by remember(state) { mutableStateOf<String?>(null) }
+    var listOffset by remember(state) { mutableIntStateOf(0) }
+    // 在目标列表首次测量前设置位置，避免先布局旧位置的封面，再滚到锚点。
+    SideEffect {
         if(previousGrid != grid || (grid && previousColumns != columns)) {
             val source = state.current(previousGrid)
             val target = state.current(grid)
-            val keySet = keys.toSet()
-            val key = source.layoutInfo.visibleItemsInfo.firstOrNull { it.key in keySet }?.key
-            val index = keys.indexOf(key)
-            if(index >= 0) target.scrollToItem(if(grid) index / columns else index,
-                if(grid == previousGrid) source.firstVisibleItemScrollOffset else 0)
+            // visibleItemsInfo 还会包含上方留白里的半行和正在退场的条目。
+            val row = source.firstVisibleItemIndex
+            val index = row * if (previousGrid) previousColumns else 1
+            if(index in keys.indices) {
+                // 返回列表时，如果原作品仍在网格首行，恢复到该作品和原来的像素位置。
+                if(!previousGrid) {
+                    listAnchor = keys[index]
+                    listOffset = source.firstVisibleItemScrollOffset
+                }
+                val original = if(previousGrid) keys.indexOf(listAnchor) else -1
+                val sameRow = original >= 0 && original / previousColumns == index / previousColumns
+                val anchor = if(sameRow) original else index
+                val offset = when {
+                    grid == previousGrid -> source.firstVisibleItemScrollOffset
+                    !grid && sameRow -> listOffset
+                    else -> 0
+                }
+                target.requestScrollToItem(if(grid) anchor / columns else anchor, offset)
+            }
         }
         previousGrid = grid; previousColumns = columns
     }
@@ -137,53 +152,45 @@ internal class ShelfLayoutState(val list: LazyListState, val grid: LazyListState
     val monochrome = isMonochromeTheme()
     val fullCover = style == ShelfGridStyle.FullCover
     val coverShape = appBookCoverShape()
+    val motion = shelfSelectionMotion(selecting && selected)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Column(Modifier.fillMaxWidth().motionClickable(enabled = enabled, onClick = onOpen)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(coverShape).testTag("shelf-grid-cover-${book.ref.key}")
-                .then(if(selected && !selecting) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, coverShape) else Modifier)) {
-                BookCover(book, Modifier.matchParentSize().clearAndSetSemantics {}, showFallbackTitle = false,
-                    contentScale = if(fullCover) ContentScale.Fit else ContentScale.Crop)
-                if(!fullCover) {
-                    val solidLabel = LocalEInkMode.current || monochrome
-                    val backdrop = if(solidLabel) Modifier.background(Color.Black) else Modifier.background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .9f))))
-                    ShelfGridCaption(book.title, status, compact, fullCover = false,
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(backdrop)
-                            .padding(start = if(compact) 6.dp else 10.dp, end = if(compact) 6.dp else 10.dp,
-                                top = if(compact) 4.dp else if(solidLabel) 8.dp else 32.dp, bottom = if(compact) 4.dp else 10.dp))
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).testTag("shelf-grid-cover-${book.ref.key}")) {
+                Box(Modifier.matchParentSize().then(motion.cover).clip(coverShape)
+                    .then(if(selected && !selecting) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, coverShape) else Modifier)) {
+                    if(fullCover) BookCover(book, Modifier.matchParentSize().bookCoverTransition(book).clearAndSetSemantics {},
+                        showFallbackTitle = false, contentScale = ContentScale.Fit)
+                    else ClassicBookCover(book, compact) {
+                        Text(status.progressLabel, style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = if(monochrome) 1f else .9f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if(selecting && selected && !monochrome) Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .25f)))
                 }
-                if(selecting && selected && !monochrome) Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .25f)))
                 if(selecting) Surface(Modifier.align(Alignment.TopEnd).padding(4.dp), shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if(monochrome) 1f else .94f), border = monochromeBorder()) {
-                    AppCheckbox(selected, { onToggle() }, enabled = enabled, modifier = Modifier.localizedSemantics { l -> contentDescription = l("选择${book.title}") })
+                    motion.Checkbox({ onToggle() }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "选择${book.title}" })
                 }
             }
-            if(fullCover) ShelfGridCaption(book.title, status, compact, fullCover = true,
+            if(fullCover) FullCoverCaption(book, status, compact,
                 modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 6.dp))
         }
         footer?.invoke()
     }
 }
 
-@Composable private fun ShelfGridCaption(title: String, status: BookRowStatus, compact: Boolean, fullCover: Boolean, modifier: Modifier) {
-    val percent = status.progress?.let { (it * 100).toInt() }
-    val label = when {
-        status.progress == 0f -> "未读"
-        percent != null -> "已读 ${percent}%"
-        else -> status.progressLabel
-    }
-    val titleColor = if(fullCover) MaterialTheme.colorScheme.onSurface else Color.White
-    val progressColor = if(fullCover) MaterialTheme.colorScheme.onSurfaceVariant else Color.White.copy(alpha = if(isMonochromeTheme()) 1f else .9f)
+@Composable private fun FullCoverCaption(book: BookCard, status: BookRowStatus, compact: Boolean, modifier: Modifier) {
+    val progressColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if(compact) 2.dp else 4.dp)) {
-        Text(title, color = titleColor, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-            maxLines = if(fullCover || compact || LocalDensity.current.fontScale > 1.3f) 2 else 3,
+        Text(book.title, Modifier.bookTitleTransition(book.ref.key), language = book.displayLanguage,
+            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis)
-        if(fullCover && percent != null) {
+        if(status.progress != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                BookReadingProgressBar(status.copy(progressLabel = label), Modifier.weight(1f))
-                Text(if(status.progress == 0f) "未读" else "${percent}%", style = MaterialTheme.typography.labelSmall,
+                BookReadingProgressBar(status, Modifier.weight(1f))
+                Text(status.compactProgressLabel, style = MaterialTheme.typography.labelSmall,
                     color = progressColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        } else Text(label, color = progressColor, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else Text(status.progressLabel, color = progressColor, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

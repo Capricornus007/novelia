@@ -1,5 +1,9 @@
 package cc.novelia.app.ui.community
 
+import androidx.compose.runtime.*
+import cc.novelia.app.ui.components.base.AppText as Text
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cc.novelia.app.data.auth.Session
 import cc.novelia.app.data.community.ForumBlacklistApi
 import cc.novelia.app.data.auth.Session
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,7 +31,7 @@ import cc.novelia.app.ui.navigation.AppController
             val targetBlocked = !currentBlocked
             confirm = false
             saving = true
-            c.action(if(targetBlocked) "已拉黑 $username" else "已取消拉黑 $username") {
+            c.action {
                 try {
                     api.setBlocked(userId, targetBlocked, binding)
                     session.ensureCurrent(binding)

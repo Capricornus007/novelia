@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Image
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
@@ -72,7 +73,7 @@ private val presetSaver = Saver<ThemePreset, String>(
             finally { busy = false }
         }
     }
-    val picker = rememberOpenDocumentPicker(DocumentPickerTypes.Images) { uri ->
+    val picker = rememberOpenDocumentPicker(DocumentPickerTypes.Images, c.snackbar, fallbackEnabled = !busy && tab == EditorTab.Background && useImage) { uri ->
         if (uri != null) operation {
             val hash = files.pickImage(session) { context.contentResolver.openInputStream(uri) ?: error("无法读取背景图片") }
             picked = hash
@@ -143,7 +144,6 @@ private val presetSaver = Saver<ThemePreset, String>(
                             Text(if (draft.image == null) "选择背景图片" else "更换背景图片")
                         }
                         if (draft.image == null) Text("JPG、PNG 或 WebP，最大 16 MB", style = MaterialTheme.typography.bodySmall)
-                        DocumentPickerFallback(picker, enabled = !busy)
                     }
                     if (draft.image != null) {
                         item { ThemeSlider("图片模糊", draft.blur) { draft = draft.copy(blur = it) } }
@@ -195,7 +195,7 @@ private val presetSaver = Saver<ThemePreset, String>(
                     if (stackedPreview && pin) {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { previewPanel() }
                     }
-                    PrimaryTabRow(tab.ordinal) {
+                    AppPrimaryTabRow(tab.ordinal) {
                         EditorTab.entries.forEach { entry ->
                             Tab(entry == tab, onClick = { changeTab(entry) }, text = { Text(entry.label) })
                         }

@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.navigation
 
+import cc.novelia.app.ui.settings.RecentSettings
 import cc.novelia.app.data.community.Article
 import cc.novelia.app.data.community.ForumLinks
 import android.content.Intent
@@ -8,8 +9,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavHostController
 import cc.novelia.app.NoveliaApplication
 import cc.novelia.app.data.auth.SessionBinding
@@ -31,10 +34,8 @@ import cc.novelia.app.data.model.CloudFolders
 import cc.novelia.app.data.model.Folder
 import cc.novelia.app.data.model.Page
 import cc.novelia.app.data.model.Chapter
-import cc.novelia.app.data.model.navigationToc
-import cc.novelia.app.data.model.navigationWithUnlisted
-import cc.novelia.app.data.model.readingOrderToc
-import cc.novelia.app.data.model.toReaderChapter
+import cc.novelia.app.ui.reader.readerTocSnapshot
+import cc.novelia.app.data.model.readingChapter
 import cc.novelia.app.data.model.PendingAction
 import cc.novelia.app.data.model.WebDetail
 import cc.novelia.app.data.model.WenkuDetail
@@ -53,16 +54,18 @@ import cc.novelia.app.data.sync.syncFailureMessage
 import cc.novelia.app.data.sync.synchronizePending
 import cc.novelia.app.data.sync.updateCloudPending
 import cc.novelia.app.ui.components.base.friendlyMessage
+import cc.novelia.app.ui.feedback.NoticeStack
 import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.feedback.StickerSnackbarVisuals
 import cc.novelia.app.ui.reader.READER_EPUB_FRAGMENT
 import cc.novelia.app.ui.reader.ReaderTocState
 import cc.novelia.app.ui.reader.ReaderTocSnapshot
+import cc.novelia.app.ui.reader.ReferenceAiSession
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
@@ -74,7 +77,11 @@ import cc.novelia.app.ui.i18n.localizedText
  * 需要跨重建恢复的收藏登录意图由 LoginContinuation 写入登录导航项，而非依赖此处回调。
  * scope 属于当前组合生命周期，action 中的耗时任务必须自行切换 IO/计算调度器。
  */
-class AppController(val app: NoveliaApplication, val nav: NavHostController, val scope: CoroutineScope, val snackbar: SnackbarHostState) {
+class AppController internal constructor(val app: NoveliaApplication, val nav: NavHostController, val scope: CoroutineScope, internal val notices: NoticeStack) {
+    constructor(app: NoveliaApplication, nav: NavHostController, scope: CoroutineScope, snackbar: SnackbarHostState) :
+        this(app, nav, scope, NoticeStack(snackbar))
+    val snackbar get() = notices.primary
+    internal val recentSettings by lazy { RecentSettings(app) }
     val store get() = app.store
     val api get() = app.api
     val session get() = app.session
@@ -85,8 +92,10 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
     var afterLogin: (() -> Unit)? = null
     var pendingFavorite by mutableStateOf<BookCard?>(null)
     var pendingFavoriteCloud by mutableStateOf(false)
-    private var celebration: Job? = null
     internal val uiResults get() = app.uiResults
+    // 跨阅读面板和章节保留，一本书同时只允许一个整理任务，不持久化正文或草稿。
+    internal val referenceAiTasks = mutableStateMapOf<String, ReferenceAiSession>()
+    internal fun referenceAiTask(ref: BookRef) = referenceAiTasks[ref.key]?.takeIf { it.belongsToCurrentSession() }
     internal val forumPages get() = uiResults.forumPages
     internal fun detailKey(path: String) = cc.novelia.app.data.cache.DetailUiKey(path, session.capture(), store.cacheGeneration.value, session.profile.value?.role)
     internal fun categoriesKey(): Any {
@@ -188,10 +197,7 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
             withContext(Dispatchers.IO) {
                 session.ensureCurrent(key.binding)
                 val toc = if(ref.isLocal) {
-                    val document = store.documentTocIndex(ref.id)
-                    val readingOrder = document.readingOrderToc()
-                    val navigation = document.navigationToc(readingOrder)
-                    ReaderTocSnapshot(readingOrder, navigation, document.navigationWithUnlisted(readingOrder, navigation))
+                    store.documentTocIndex(ref.id).readerTocSnapshot()
                 } else {
                     val generation = store.chapterGeneration(ref)
                     val detail = detail<WebDetail>("novel/${ref.key}", forceNetwork)
@@ -224,6 +230,10 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
     // 根标签切换的 singleTop/restoreState 由 MainActivity 单独处理。
     fun go(route: String, replaceTop: Boolean = false) { nav.navigate(route) { launchSingleTop = replaceTop } }
     fun back() { nav.popBackStack() }
+    internal fun searchBooks(query: String, wenku: Boolean = false) {
+        val category = if(wenku) "&category=2" else ""
+        go("discover?query=${Uri.encode(query)}$category")
+    }
     fun book(ref: BookRef) {
         if (ref.isLocal) action {
             val chapter = store.state.value.positions[ref.key]?.chapterId ?: withContext(Dispatchers.IO) {
@@ -277,7 +287,7 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
             is SiteLink.Post -> go("article/${link.id}")
             null -> {
                 val url = text.trim().takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { MarkdownLinks.resolve(it) }
-                if(url != null && MarkdownLinks.isInternal(url)) openMarkdownLink(url) else go("discover?query=${Uri.encode(text)}")
+                if(url != null && MarkdownLinks.isInternal(url)) openMarkdownLink(url) else searchBooks(text)
             }
         }
     }
@@ -291,20 +301,22 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         }
     }
     fun message(text: String, actionLabel: String? = null, onAction: () -> Unit = {}) { scope.launch {
-        if(snackbar.showSnackbar(localizedText(text), actionLabel = actionLabel?.let(::localizedText), withDismissAction = actionLabel != null,
+        if(notices.showSnackbar(text, actionLabel = actionLabel, withDismissAction = actionLabel != null,
                 duration = if(actionLabel == null) SnackbarDuration.Short else SnackbarDuration.Long) == SnackbarResult.ActionPerformed) onAction()
     } }
-    fun celebrate(text: String, sticker: Sticker, actionLabel: String? = null, onAction: () -> Unit = {}) {
-        celebration?.cancel()
-        celebration = scope.launch {
-            if(snackbar.showSnackbar(StickerSnackbarVisuals(localizedText(text), sticker, actionLabel = actionLabel?.let(::localizedText),
+    fun celebrate(text: String, sticker: Sticker, actionLabel: String? = null, downloadComplete: Boolean = false, onAction: () -> Unit = {}) {
+        scope.launch {
+            val entry = nav.currentBackStackEntry
+            if (entry != null && (entry.destination.route?.startsWith("reader/") == true ||
+                !entry.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))) return@launch
+            if(notices.showSnackbar(StickerSnackbarVisuals(text, sticker, actionLabel = actionLabel, downloadComplete = downloadComplete,
                     duration = if(actionLabel == null) SnackbarDuration.Short else SnackbarDuration.Long)) == SnackbarResult.ActionPerformed) onAction()
         }
     }
     fun action(success: String? = null, sticker: Sticker? = null, block: suspend () -> Unit) { scope.launch(Dispatchers.Main.immediate) {
-        try { block(); success?.let { if(sticker != null) celebrate(it, sticker) else snackbar.showSnackbar(localizedText(it)) } }
+        try { block(); success?.let { if(sticker != null) celebrate(it, sticker) else notices.showSnackbar(it) } }
         catch(e: kotlinx.coroutines.CancellationException) { throw e }
-        catch(e: Exception) { snackbar.showSnackbar(localizedText(e.friendlyMessage())) }
+        catch(e: Exception) { notices.showSnackbar(e.friendlyMessage()) }
     } }
     fun requireLogin(action: () -> Unit) { if(session.profile.value == null) { afterLogin = action; go("login") } else action() }
     fun requireForumLogin(action: () -> Unit) { if(forumSession.profile.value == null) { afterLogin = action; go("forum-login") } else action() }
@@ -384,9 +396,9 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
         if(!forceNetwork && handoff != null && handoff.binding == session.capture() && handoff.generation == store.chapterGeneration(ref))
             return@withContext handoff.value
         if(ref.isLocal) {
-            val doc = store.documentIndex(ref.id); val index = doc.chapters.indexOfFirst { it.id == id }.coerceAtLeast(0)
-            val c = store.documentChapter(ref.id, doc.chapters.getOrNull(index)?.id ?: error("这本小说没有可阅读的章节"))
-            c.toReaderChapter(doc.name, doc.chapters.getOrNull(index - 1)?.id, doc.chapters.getOrNull(index + 1)?.id) to true
+            val doc = store.documentIndex(ref.id)
+            val target = doc.chapters.firstOrNull { it.id == id } ?: doc.chapters.firstOrNull() ?: error("这本小说没有可阅读的章节")
+            doc.readingChapter(target.id) { ensureActive(); store.documentChapter(ref.id, it) } to true
         } else {
             val binding = session.capture()
             val generation = store.chapterGeneration(ref)
@@ -442,18 +454,7 @@ class AppController(val app: NoveliaApplication, val nav: NavHostController, val
             synchronizePending(app, manual = true, bookKey = ref.key, binding = binding)
             session.ensureCurrent(binding)
             val remaining = store.state.value.pending.count { it.account == binding.account && pendingBookKey(it) == ref.key }
-            message(if (remaining == 0) "本书同步完成" else "本书仍有 $remaining 项待同步，请查看书目下方的原因")
-        }
-    }
-    fun syncPending() {
-        val binding = session.capture()
-        action {
-            session.ensureCurrent(binding)
-            val account = binding.account ?: throw ApiException(401, "请先登录")
-            val result = synchronizePending(app, manual = true, binding = binding)
-            session.ensureCurrent(binding)
-            val remaining = store.state.value.pending.count { it.account == account }
-            message(if(remaining == 0) "同步完成" else "已同步 ${result.completed} 项，仍有 $remaining 项待处理，可在网络与同步中查看原因")
+            if (remaining > 0) message("本书仍有 $remaining 项待同步，请查看书目下方的原因")
         }
     }
 }

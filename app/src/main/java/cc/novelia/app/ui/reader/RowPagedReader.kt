@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.reader
 
+import cc.novelia.app.data.model.FontLanguage
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -69,10 +70,10 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
     modifier: Modifier = Modifier, imageModel: (ReadingParagraph) -> Any?,
     onToggleMenu: () -> Unit, onSelect: (ReadingParagraph) -> Unit, onPage: (Int) -> Unit,
     background: Color = Color.White, foreground: Color = Color.Black,
-    activeMatch: ReadingTextMatch? = null, annotations: List<ReadingTextMatch> = emptyList(),
+    activeMatch: ReadingTextMatch? = null, annotations: List<ReaderAnnotation> = emptyList(),
     highlightLayers: List<ReaderHighlightLayer> = listOfNotNull(activeMatch?.let { ReaderHighlightLayer(it, 1f) }),
     interactionEnabled: Boolean = true, contentPadding: PaddingValues = PaddingValues(0.dp),
-    onNavigate: () -> Unit = {}, onNote: (String) -> Unit = {}, chapterTitle: String = "", onLink: (String) -> Unit = {},
+    onNavigate: () -> Unit = {}, onNote: (String) -> Unit = {}, chapterTitle: String = "", titleLanguage: FontLanguage? = null, onLink: (String) -> Unit = {},
     onSavePosition: () -> Unit = {},
     chapterPull: ReaderChapterOverscrollGesture = rememberReaderChapterOverscrollGesture(),
     onNextChapter: (() -> Unit)? = null, chapterEnd: (@Composable () -> Unit)? = null,
@@ -95,7 +96,8 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
     val scope = rememberCoroutineScope()
     val flingBehavior = ScrollableDefaults.flingBehavior()
     var gestureJob by remember { mutableStateOf<Job?>(null) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val rowShift = remember(state, state.navigationRevision) { mutableFloatStateOf(0f) }
+    var dragOffset by rowShift
     var outgoingTop by remember { mutableStateOf<Float?>(null) }
     var incomingOffset by remember { mutableFloatStateOf(0f) }
     var gestureCommitted by remember { mutableStateOf(false) }
@@ -120,8 +122,8 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
         } else Constraints.Infinity
         val height = if(constraints.hasBoundedHeight) (constraints.maxHeight - verticalPadding).coerceAtLeast(1) else Constraints.Infinity
         val gap = with(density) { settings.resolvedParagraphSpacing.dp.toPx() }.roundToInt()
-        val typography = listOf(settings.readerTypography(density), settings.paragraphSpacing, settings.weight,
-            settings.resolvedIndentSize, settings.parallel, settings.underline, settings.secondaryAlpha, font.typeface, font.loading,
+        val typography = listOf(settings.readerTypography(density), settings.paragraphSpacing,
+            settings.resolvedIndentSize, settings.parallel, settings.underline, settings.secondaryAlpha, font, titleLanguage?.tag.orEmpty(),
             settings.showEpubRuby, settings.epubFootnotePopup, settings.showEpubStyles)
         val input = RowMeasureInput(paragraphs, chapterTitle, typography, width, height, density.density, density.fontScale)
         val measured by produceState<RowMeasurement?>(null, input) {
@@ -130,7 +132,7 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
                 val next = withContext(Dispatchers.Default) {
                     val coroutine = currentCoroutineContext()
                     val checkCancelled = { coroutine.ensureActive() }
-                    val measuredLines = measureChapterLines(paragraphs, settings, width, height, density, font.typeface, chapterTitle, checkCancelled)
+                    val measuredLines = measureChapterLines(paragraphs, settings, width, height, density, font, chapterTitle, titleLanguage, checkCancelled)
                     val geometry = RowPaginationLayout(measuredLines.lines, height, gap, checkCancelled)
                     RowMeasurement(input, MeasuredEInkChapter(paragraphs, measuredLines.layouts, geometry.pages), geometry)
                 }
@@ -192,11 +194,18 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
                     return
                 }
                 gestureJob = scope.launch {
+                    val revision = state.navigationRevision
                     try {
                         animate(dragOffset, -direction * pageTurnAxis * width.toFloat(),
                             animationSpec = tween(if(direction == 0) AppMotion.Quick else AppMotion.Standard, easing = FastOutSlowInEasing)) { value, _ -> dragOffset = value }
                         if(direction != 0) { gestureCommitted = true; latestPage(direction) }
-                    } finally { dragOffset = 0f }
+                    } finally {
+                        // 仍在绘制的旧图层保留终点位移，避免翻页提交时短暂回闪。
+                        if(state.navigationRevision == revision) {
+                            gestureCommitted = false
+                            dragOffset = 0f
+                        }
+                    }
                 }
             }
             val latestSettle by rememberUpdatedState(::settleHorizontal)
@@ -259,7 +268,7 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
                         if(state.scrolling && gestureJob?.isActive != true) latestVerticalSettle(0f)
                     }
                 }
-                .pointerInput(geometry, canInteract, animate, settings.horizontalPageTurn, pageTurnAxis) {
+                .pointerInput(geometry, rowShift, canInteract, animate, settings.horizontalPageTurn, pageTurnAxis) {
                     if(!canInteract) return@pointerInput
                     var axis = -1
                     var total = Offset.Zero
@@ -317,15 +326,17 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
                 .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = settings.width.dp).fillMaxWidth()
                 .graphicsLayer { translationY = -chapterPullOffset }
                 .padding(contentPadding).clipToBounds()) {
-                @Composable fun body(top: Float, x: Float) {
+                @Composable fun body(top: Float, x: () -> Float) {
                     // 上下滚动始终保留局部行；静止与横翻遵循用户选择，不改变翻页起点。
                     val includePartialLines = showPartialLines || fadingPartialLine
                     val slice = remember(geometry, top, includePartialLines) { geometry.slice(top, includePartialLines) }
-                    val completeSlice = remember(geometry, top) { geometry.slice(top, includePartialLines = false) }
+                    val completeSlice = if(includePartialLines && fadingPartialLine) remember(geometry, top) {
+                        geometry.slice(top, includePartialLines = false)
+                    } else slice
                     val firstRow = geometry.rowAt(top)
                     val y = geometry.top(firstRow) - top
                     val partialLineTop = geometry.top(firstRow + completeSlice.lines.size) - geometry.top(firstRow)
-                    Box(Modifier.fillMaxSize().graphicsLayer { translationX = x }.background(background).clipToBounds()) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { translationX = x() }.background(background).clipToBounds()) {
                         PageBody(slice, chapter, settings, foreground, highlightLayers, annotations, density, context,
                             navigation, { if(canInteract) { navigation.cancel(); onSelect(it) } }, imageModel,
                             { paragraph, model -> if(canInteract) {
@@ -356,13 +367,14 @@ private class RowMeasurement(val input: RowMeasureInput, val chapter: MeasuredEI
                 val previous = outgoingTop
                 if(previous != null && animate) {
                     val direction = (if(state.viewportTop > previous) 1 else -1) * pageTurnAxis
-                    body(previous, incomingOffset - direction * width)
-                    body(state.viewportTop, incomingOffset)
+                    body(previous) { incomingOffset - direction * width }
+                    body(state.viewportTop) { incomingOffset }
                 } else {
-                    val shift = if(animate) dragOffset else 0f
-                    val direction = swipePageDirection(shift, pageTurnAxis)
-                    if(direction != 0) state.targetRow(direction)?.let { body(geometry.top(it), shift + direction * pageTurnAxis * width) }
-                    body(state.viewportTop, shift)
+                    val direction by remember(rowShift, animate, pageTurnAxis) {
+                        derivedStateOf { if(animate) swipePageDirection(dragOffset, pageTurnAxis) else 0 }
+                    }
+                    if(direction != 0) state.targetRow(direction)?.let { body(geometry.top(it)) { dragOffset + direction * pageTurnAxis * width } }
+                    body(state.viewportTop) { if(animate) dragOffset else 0f }
                 }
             }
         }

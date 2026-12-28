@@ -1,12 +1,23 @@
 package cc.novelia.app.data.backup
 
 import cc.novelia.app.data.model.BookCard
+import cc.novelia.app.data.model.ReaderReference
+import cc.novelia.app.data.model.ReferenceQuote
+import cc.novelia.app.data.model.ReferenceRelation
+import cc.novelia.app.data.model.hasReferenceHistory
+import cc.novelia.app.data.model.updateReference
+import cc.novelia.app.data.model.referenceDirectory
+import cc.novelia.app.data.model.validateReferences
+import cc.novelia.app.data.library.saveLocalGlossary
+import cc.novelia.app.data.library.localGlossary
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.DownloadEntry
 import cc.novelia.app.data.model.LibraryState
 import cc.novelia.app.data.model.LocalChapter
 import cc.novelia.app.data.model.LocalDocument
 import cc.novelia.app.data.model.Note
+import cc.novelia.app.data.model.NoteColor
+import cc.novelia.app.data.model.NoteSelection
 import cc.novelia.app.data.model.PendingAction
 import cc.novelia.app.data.model.Position
 import cc.novelia.app.data.model.ReaderSettings
@@ -34,6 +45,135 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryBackupTest {
+    @Test fun versionSevenPreservesChapterProfilesAndRebindsMergedRelationships() {
+        val book = BookRef("syosetu", "story")
+        val teacher = ReaderReference("t", "导师")
+        val person = ReaderReference("p", "旅人", sinceChapter = "1",
+            quotes = listOf(ReferenceQuote("1", "相遇", 2, "开始\n\n结束", endParagraph = 5)))
+        val identity = person.copy(name = "露娜", relations = listOf(ReferenceRelation("t", "老师")))
+        val row = person.copy(revisions = mapOf("2" to identity.profile()))
+        val library = LibraryState(readerReferences = mapOf(book.key to listOf(teacher, row)))
+        assertTrue(library.hasReferenceHistory())
+        val root = temp()
+        try {
+            fun read(version: Int, source: LibraryState, dir: String): LibraryState {
+                val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(source, version)).toByteArray()))
+                return LibraryBackupArchive.extract(ByteArrayInputStream(bytes), File(root, dir).apply { mkdir() }).library
+            }
+            fails { read(6, library, "old") }
+            fails { read(7, library.copy(readerReferences = mapOf(book.key to listOf(row))), "broken") }
+            val restored = read(7, library, "valid")
+            assertEquals(library, restored)
+            val existing = LibraryState(readerReferences = mapOf(book.key to listOf(teacher.copy(id = "local"))))
+            val merged = mergeLibraryBackup(existing, restored)
+            merged.validateReferences()
+            val link = merged.readerReferences.getValue(book.key).last().revisions.getValue("2").relations.single()
+            assertEquals("local", link.targetId)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun versionSixKeepsReferenceProfilesPrivateAndMergesByIdentity() {
+        val book = BookRef("syosetu", "test")
+        val glossary = mapOf("Luna" to cc.novelia.app.data.library.GlossaryDraft("露娜", false, null))
+        val original = LibraryState().saveLocalGlossary(book, glossary)
+        val projected = original.referenceDirectory(book).single()
+        assertTrue(projected.matches("luna"))
+        val excerpt = ReferenceQuote("intro", "序章", 1, "露娜是管理员")
+        val entry = projected.copy(description = "管理员", aliases = listOf("小露"), quotes = listOf(excerpt))
+        val incoming = original.updateReference(book, projected, entry)
+        val root = temp()
+        try {
+            fun read(version: Int): LibraryState {
+                val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(incoming, version)).toByteArray()))
+                return LibraryBackupArchive.extract(ByteArrayInputStream(bytes), File(root, "v$version").apply { mkdir() }).library
+            }
+            fails { read(5) }
+            val restored = read(6)
+            assertEquals(incoming, restored)
+            val profile = restored.referenceDirectory(book).single()
+            assertTrue(profile.matches("小露"))
+            assertEquals(listOf(excerpt), profile.quotes)
+            assertEquals(glossary, restored.localGlossary(book))
+            val edited = restored.updateReference(book, profile, profile.copy(name = "月亮"))
+            assertEquals("月亮", mergeLibraryBackup(edited, restored).referenceDirectory(book).single().name)
+            assertEquals(original.readerReferences, restored.updateReference(book, profile, null).readerReferences)
+            assertEquals(glossary, restored.updateReference(book, profile, null).localGlossary(book))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun referencesRemapLocalDocumentsAndRejectInvalidOrStaleUpdates() {
+        val ref = BookRef("local", "a")
+        val state = LibraryState().updateReference(ref, null, ReaderReference(name = "露娜"))
+        val item = state.readerReferences.getValue(ref.key).single()
+        assertEquals(setOf("a"), localDocumentIds(state))
+        val mapped = remapBackupLibrary(state, mapOf("a" to "b")) { null }
+        assertEquals(listOf(item), mapped.readerReferences["local/b"])
+        assertFalse(ref.key in mapped.readerReferences)
+        assertThrows(IllegalArgumentException::class.java) { state.updateReference(ref, item.copy(name = "旧名称"), null) }
+        assertThrows(IllegalArgumentException::class.java) { state.updateReference(ref, item, item.copy(aliases = listOf(""))) }
+        assertThrows(IllegalArgumentException::class.java) {
+            state.copy(readerReferences = mapOf(ref.key to listOf(item, item))).validateReferences()
+        }
+    }
+
+    @Test fun versionFiveRoundTripsWholeTablesAndMergesLegacyPersonalEntries() {
+        val ref = BookRef("local", "personal")
+        val other = BookRef("wenku", "another")
+        val term = cc.novelia.app.data.library.GlossaryDraft("备份译名", false, null)
+        val incoming = LibraryState(localGlossaries = mapOf(
+            ref.key to cc.novelia.app.data.library.LocalGlossary("个人术语表", mapOf("旧词" to term, "新词" to term)),
+            other.key to cc.novelia.app.data.library.LocalGlossary("另一作品")))
+        val root = temp()
+        try {
+            fun read(version: Int): LibraryState {
+                val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(incoming, version)).toByteArray()))
+                return LibraryBackupArchive.extract(ByteArrayInputStream(bytes), File(root, "v$version").apply { mkdir() }).library
+            }
+            fails { read(4) }
+            val restored = read(5)
+            assertEquals(incoming, restored)
+            val previous = LibraryState(personalGlossaries = mapOf(ref.key to mapOf("旧词" to "本机译名")))
+            val merged = mergeLibraryBackup(previous, restored)
+            assertEquals("本机译名", merged.localGlossaries[ref.key]?.entries?.get("旧词")?.translation)
+            assertEquals(term, merged.localGlossaries[ref.key]?.entries?.get("新词"))
+            assertEquals("另一作品", merged.localGlossaries[other.key]?.title)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun glossaryCandidatesRequireVersionFourAndMergeByBookAndOriginal() {
+        val term = cc.novelia.app.data.library.GlossaryDraft("", false, null)
+        val key = "wenku/example"
+        val incoming = LibraryState(glossaryDrafts = mapOf(key to mapOf("新词" to term, "已有" to term)))
+        val current = incoming.copy(glossaryDrafts = mapOf(key to mapOf("已有" to term.copy(translation = "本机译名"))))
+        val root = Files.createTempDirectory("glossary-backup").toFile()
+        try {
+            fun read(version: Int): LibraryState {
+                val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(incoming, version)).toByteArray()))
+                return LibraryBackupArchive.extract(ByteArrayInputStream(bytes), File(root, "v$version").apply { mkdir() }).library
+            }
+            fails { read(3) }
+            val merged = mergeLibraryBackup(current, read(4)).glossaryDrafts.getValue(key)
+            assertEquals(term, merged["新词"])
+            assertEquals("本机译名", merged["已有"]?.translation)
+        } finally { root.deleteRecursively() }
+    }
+    @Test fun crossParagraphBackupRequiresVersionThreeAndValidSegments() {
+        val segments = listOf(cc.novelia.app.data.model.NoteSegment(1, "gpt", 0, 3, 4, "甲"),
+            cc.novelia.app.data.model.NoteSegment(2, "gpt", 0, 0, 1, "乙"))
+        val note = Note("span", "web/test", "chap", 1, "甲\n\n乙", "", bookmarked = false, segments = segments)
+        fun restore(candidate: Note, version: Int): Note {
+            val root = temp()
+            try {
+                val value = manifest(LibraryState(notes = listOf(candidate))).copy(version = version)
+                val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(value).toByteArray(Charsets.UTF_8)))
+                return LibraryBackupArchive.extract(ByteArrayInputStream(bytes), root).library.notes.single()
+            } finally { root.deleteRecursively() }
+        }
+        assertEquals(note, restore(note, 3))
+        fails { restore(note, 2) }
+        fails { restore(note.copy(paragraph = 0), 3) }
+    }
+
     @Test fun automaticReadingManagementBacksUpWithoutLosingManualProtectionOrDeviceSwitch() {
         val root = temp()
         try {
@@ -112,11 +252,13 @@ class LibraryBackupTest {
     @Test fun modeSnapshotsRestoreAndRejectInvalidDormantPreferences() {
         val root = temp()
         try {
-            val normal = ReaderSettings(fontSize = 22f, toolbarTransparency = .7f)
-            val ink = normal.withEInkMode(true).copy(fontSize = 28f, toolbarTransparency = 0f)
+            val normal = ReaderSettings(fontSize = 22f, toolbarTransparency = .7f, speechRate = .25f)
+            val ink = normal.withEInkMode(true).copy(fontSize = 28f, toolbarTransparency = 0f, speechRate = 4f)
             val valid = LibraryState(reader = ink, bookSettings = mapOf("syosetu/n1" to ink.withEInkMode(false)))
             val invalid = valid.copy(reader = ink.copy(beforeEInk = ink.beforeEInk?.copy(fontSize = 100f)))
-            listOf(valid, invalid).forEachIndexed { index, state ->
+            val tooSlow = valid.copy(reader = ink.copy(beforeEInk = ink.beforeEInk?.copy(speechRate = .24f)))
+            val tooFast = valid.copy(reader = ink.copy(speechRate = 4.01f))
+            listOf(valid, invalid, tooSlow, tooFast).forEachIndexed { index, state ->
                 val bytes = archive(mapOf("manifest.json" to appJson.encodeToString(manifest(state)).toByteArray(Charsets.UTF_8)))
                 val stage = File(root, "modes-$index").apply { mkdirs() }
                 if(index == 0) {
@@ -236,9 +378,11 @@ class LibraryBackupTest {
                 books = listOf(SavedBook(BookCard(parent, "系列"), volumeOrder = listOf(local.key)), SavedBook(BookCard(local, "卷一"), parentWenkuKey = parent.key)),
                 positions = mapOf(local.key to Position("chapter-1", index = 1, textOffset = 2)),
                 readingHistory = mapOf(local.key to ReadingHistoryEntry(local.key, "卷一", "chapter-1", "第一章", 123)),
-                notes = listOf(Note("n1", local.key, "chapter-1", 0, "正文", "笔记")),
+                notes = listOf(Note("n1", local.key, "chapter-1", 0, "正文", "笔记", bookmarked = false,
+                    selection = NoteSelection("original", start = 0, end = 2), markColor = NoteColor.Green)),
                 bookSettings = mapOf(local.key to ReaderSettings(fontSize = 24f)),
                 epubTocIncludeUnlisted = mapOf(local.key to true),
+                epubTocByReadingOrder = mapOf(local.key to true),
                 personalGlossaries = mapOf(local.key to mapOf("word" to "译文")),
                 downloadLinks = listOf(cc.novelia.app.data.model.DownloadedBookLink("download", local, parent, "卷一.epub"))
             )
@@ -261,6 +405,10 @@ class LibraryBackupTest {
             assertEquals("local/new-volume", mapped.notes.single().key)
             assertEquals(24f, mapped.bookSettings["local/new-volume"]!!.fontSize, 0f)
             assertEquals(mapOf("local/new-volume" to true), mapped.epubTocIncludeUnlisted)
+            assertEquals(mapOf("local/new-volume" to true), mapped.epubTocByReadingOrder)
+            val orderOnly = LibraryState(epubTocByReadingOrder = mapOf("local/new-volume" to false))
+            assertEquals(setOf("new-volume"), localDocumentIds(orderOnly))
+            assertEquals(false, mergeLibraryBackup(orderOnly, mapped).epubTocByReadingOrder["local/new-volume"])
             val preferenceOnly = LibraryState(epubTocIncludeUnlisted = mapOf("local/new-volume" to false))
             assertEquals(setOf("new-volume"), localDocumentIds(preferenceOnly))
             assertEquals(false, mergeLibraryBackup(preferenceOnly, mapped).epubTocIncludeUnlisted["local/new-volume"])

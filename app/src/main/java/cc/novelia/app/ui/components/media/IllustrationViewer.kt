@@ -2,6 +2,7 @@ package cc.novelia.app.ui.components.media
 
 import cc.novelia.app.ui.theme.MonochromeColors
 
+import cc.novelia.app.ui.components.base.AppLoadingIndicator
 import cc.novelia.app.ui.components.base.AppFilledTonalButton
 import cc.novelia.app.ui.components.base.AppIconButton
 import cc.novelia.app.ui.components.base.AppDropdownMenu
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,11 +48,15 @@ import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.i18n.localizedText
+import cc.novelia.app.ui.components.base.AppDropdownMenu
+import cc.novelia.app.ui.feedback.StickerSnackbarHost
+import kotlin.math.abs
 
 @Composable
 internal fun IllustrationViewer(model: Any, imageLabel: String = "插图", description: String? = null,
     index: Int = 0, count: Int = 1, busy: Boolean = false, onNavigate: (Int) -> Unit = {},
-    menuContent: (@Composable ColumnScope.(() -> Unit) -> Unit)? = null, onDismiss: () -> Unit) {
+    menuContent: (@Composable ColumnScope.(() -> Unit) -> Unit)? = null,
+    snackbar: SnackbarHostState? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
     var retry by remember(model) { mutableIntStateOf(0) }
@@ -113,10 +119,15 @@ internal fun IllustrationViewer(model: Any, imageLabel: String = "插图", descr
                         },
                         onError = { loading = false; failed = true },
                     ) }
-                    if(loading) { if(reducedMotion) Text("正在加载${imageLabel}…") else CircularProgressIndicator(Modifier.size(32.dp), color = Color.White) }
+                    if(loading) {
+                        if(reducedMotion) Text("正在加载${imageLabel}…")
+                        else AppLoadingIndicator(Modifier.size(32.dp), color = Color.White)
+                    }
+                    if(busy && ready) Text("正在处理插图…", Modifier.align(Alignment.BottomCenter).background(Color.Black).padding(8.dp))
                     if(failed) IllustrationLoadError(model, Color.White, imageLabel) {
                         AppFilledTonalButton(onClick = { retry++ }) { Text("重试") }
                     }
+                    if (snackbar != null) Box(Modifier.align(Alignment.BottomCenter)) { StickerSnackbarHost(snackbar) }
                 }
                 val buttonColors = IconButtonDefaults.iconButtonColors(contentColor = Color.White, disabledContentColor = Color.White.copy(alpha = .35f))
                 if(eInk && transform.scale > 1f) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {

@@ -13,6 +13,7 @@ import cc.novelia.app.ui.components.base.EmptyState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.foundation.layout.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -117,9 +118,6 @@ import cc.novelia.app.ui.i18n.Text
                 AppScrollColumn(contentModifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if(article == null) ForumPublishingNotice { c.openMarkdownLink(it, ForumLinks.ORIGIN) }
                     else ForumRulesReminder(c)
-                    if(!canPublish) Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
-                        Text("当前账号暂不具备社区发布权限。你仍可编辑和预览，草稿会保存在此设备，获得权限后可以继续发布。", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-                    }
                     if(preview) {
                         selectedForumCategory?.let { Text(it.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
                         Text(title, style = MaterialTheme.typography.headlineMedium)
@@ -138,14 +136,18 @@ import cc.novelia.app.ui.i18n.Text
                         MarkdownEditor(content, { content = it }, editorHeight, unicodeLimit = ForumRules.POST_LIMIT)
                     }
                     if(forumError != null) Text(forumError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    Text(persistenceError ?: if(article == null) "草稿自动保存在此设备，可从社区草稿箱继续写作。" else "修改自动保存在此设备，可从帖子草稿箱管理；重新编辑时可选择最新帖子或本地草稿。", style = MaterialTheme.typography.bodySmall, color = if(persistenceError == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                    persistenceError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                     AppOutlinedButton(onClick = { c.action {
                         check(c.store.recoveryIssue.value == null) { "本地资料处于恢复保护状态，暂时无法保存草稿" }
-                        draftPersistence.save(); c.store.flush(); c.back()
+                        val editor = c.nav.currentBackStackEntry
+                        draftPersistence.save()
+                        c.store.flush()
+                        if(editor != null && c.nav.currentBackStackEntry === editor) c.back()
                     } }, modifier = Modifier.fillMaxWidth(), enabled = !sending) {
                         Text(if(ArticleDrafts.hasText(title, content)) "保存草稿并退出" else "退出")
                     }
                     AppButton(onClick = {
+                        val editor = c.nav.currentBackStackEntry
                         draftPersistence.save()
                         val submit = { c.action {
                             require(ForumRules.canPublish(selectedForumCategory, c.forumSession.profile.value)) { "当前账号不能在此分类发帖，草稿已保留" }
@@ -154,11 +156,16 @@ import cc.novelia.app.ui.i18n.Text
                             val input = ForumPostInput(requireNotNull(categoryId), title.trim(), content, tagIds)
                             val result = if(article == null) c.forumApi.createPost(input) else c.forumApi.updatePost(requireNotNull(ForumLinks.postId(article.id)), input)
                             val resultId = ForumLinks.localId(result.id)
-                            draftPersistence.submittedSuccessfully(submittedDraft); c.back()
+                            draftPersistence.submittedSuccessfully(submittedDraft)
+                            if(editor == null || c.nav.currentBackStackEntry !== editor) {
+                                c.message(if(article == null) "帖子已发布" else "帖子修改已保存")
+                                return@action
+                            }
+                            c.back()
                             c.go("article/$resultId", replaceTop = article != null && c.nav.currentDestination?.route == "article/{id}" && c.nav.currentBackStackEntry?.arguments?.getString("id") == article.id)
                         } finally { sending = false } } }
                         c.requireForumLogin(submit)
-                    }, enabled = !sending && canPublish && categoryAllowed && forumError == null, modifier = Modifier.fillMaxWidth().testTag("article-submit")) { Text(if(sending) "正在提交…" else if(!canPublish) "暂不可发布 · 草稿已保留" else if(article == null) "发布到社区" else "保存修改") }
+                    }, enabled = !sending && canPublish && categoryAllowed && forumError == null, modifier = Modifier.fillMaxWidth().testTag("article-submit")) { Text(if(sending) "正在提交…" else if(!canPublish) "当前账号暂无发布权限" else if(article == null) "发布到社区" else "保存修改") }
                 }
             }
         }

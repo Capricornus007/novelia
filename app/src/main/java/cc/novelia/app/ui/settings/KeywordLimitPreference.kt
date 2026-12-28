@@ -1,8 +1,8 @@
 package cc.novelia.app.ui.settings
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,7 +45,7 @@ import cc.novelia.app.ui.i18n.Text
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp).testTag("keyword-limit-input"),
                 label = { Text("最多保存的标签数") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { saveLimit() }),
+                onKeyboardAction = { saveLimit() },
                 trailingIcon = { AppTextButton(onClick = ::saveLimit, enabled = parsed != null && parsed != limit) { Text("保存") } },
                 isError = invalid,
                 supportingText = { Text(when {

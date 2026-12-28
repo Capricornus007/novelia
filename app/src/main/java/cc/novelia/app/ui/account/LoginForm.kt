@@ -3,11 +3,12 @@ package cc.novelia.app.ui.account
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,12 +21,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import cc.novelia.app.data.auth.authenticationMessage
 import cc.novelia.app.data.network.SourceSelection
 import cc.novelia.app.data.sync.CloudSyncWorker
 import cc.novelia.app.ui.components.base.AppButton
+import cc.novelia.app.ui.components.base.AppLoadingIndicator
 import cc.novelia.app.ui.components.base.AppIconButton
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.components.base.AppTextButton
@@ -94,9 +95,12 @@ private enum class LoginMode { LOGIN, REGISTER, RESET_PASSWORD }
     }
     fun complete() {
         password = ""; otp = ""
-        if(!forum && c.store.state.value.autoSync) session.profile.value?.username?.let { CloudSyncWorker.enqueue(c.app, it) }
+        val syncFailed = try {
+            if(!forum && c.store.state.value.autoSync) session.profile.value?.username?.let { CloudSyncWorker.enqueue(c.app, it) }
+            false
+        } catch (_: Exception) { true }
         finishLoginNavigation(c, forum)
-        c.message("登录成功")
+        if (syncFailed) c.message("已登录，自动同步未能启动，请在“网络与同步”中重试")
     }
     fun submit() {
         if(!canSubmit) return
@@ -121,9 +125,9 @@ private enum class LoginMode { LOGIN, REGISTER, RESET_PASSWORD }
                     username = email.trim(); changeMode(LoginMode.LOGIN)
                     notice = "密码已重置，请使用新密码登录"
                 } else if(session.login(username, password, email.takeIf { register }, otp.takeIf { register })) complete()
-                else error = "认证成功，但未取得登录会话，请稍后重试"
+                else error = "认证服务未提供可用的登录会话，请重试或切换书源"
             } catch(cancelled: CancellationException) { throw cancelled }
-            catch(e: Exception) { error = e.friendlyMessage() }
+            catch(e: Exception) { error = e.authenticationMessage() }
             finally { busy = false }
         }
     }
@@ -141,7 +145,7 @@ private enum class LoginMode { LOGIN, REGISTER, RESET_PASSWORD }
                     now = SystemClock.elapsedRealtime()
                     cooldownUntil = now + 60_000
                 } catch(cancelled: CancellationException) { throw cancelled }
-                catch(e: Exception) { error = e.friendlyMessage() }
+                catch(e: Exception) { error = e.authenticationMessage() }
                 finally { sending = false }
             }
         })
@@ -164,16 +168,16 @@ private enum class LoginMode { LOGIN, REGISTER, RESET_PASSWORD }
         }) {
             if(restoring) LoginStatus("正在恢复登录状态…", loading = true)
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val next = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) })
+                val next = KeyboardActionHandler { focusManager.moveFocus(FocusDirection.Next) }
                 if(!resetting) LoginField(username, { username = it }, if(register) "用户名" else "用户名或邮箱",
                     Icons.Outlined.PersonOutline, "login-username", enabled, first = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = next)
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), onKeyboardAction = next)
                 LoginField(password, { password = it }, if(resetting) "新密码" else "密码",
                     Icons.Outlined.Lock, "login-password", enabled, first = resetting, last = !register && !resetting,
-                    visualTransformation = if(passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    obscurePassword = !passwordVisible,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
                         imeAction = if(register || resetting) ImeAction.Next else ImeAction.Done),
-                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }, onDone = { submit() }),
+                    onKeyboardAction = if (register || resetting) next else KeyboardActionHandler { submit() },
                     trailingIcon = {
                         AppIconButton(onClick = { passwordVisible = !passwordVisible }, enabled = enabled) {
                             Icon(if(passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
@@ -182,12 +186,12 @@ private enum class LoginMode { LOGIN, REGISTER, RESET_PASSWORD }
                     })
                 if(register || resetting) {
                     LoginField(email, { email = it }, "邮箱", Icons.Outlined.AlternateEmail, "login-email", enabled,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next), keyboardActions = next)
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next), onKeyboardAction = next)
                     LoginField(otp, { otp = it }, if(resetting) "邮箱验证码（26 位字符）" else "邮箱验证码（6 位数字）",
                         Icons.Outlined.MarkEmailRead, "login-otp", enabled, last = true,
                         keyboardOptions = KeyboardOptions(keyboardType = if(resetting) KeyboardType.Ascii else KeyboardType.Number,
                             autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submit() }))
+                        onKeyboardAction = { submit() })
                 }
             }
             if(register || resetting) {
@@ -207,7 +211,7 @@ private enum class LoginMode { LOGIN, REGISTER, RESET_PASSWORD }
             AppButton(enabled = canSubmit, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("login-submit"),
                 shape = RoundedCornerShape(24.dp), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp), onClick = ::submit) {
                 if(busy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                    AppLoadingIndicator(Modifier.size(18.dp), color = LocalContentColor.current)
                     Spacer(Modifier.width(10.dp))
                 }
                 Text(if(busy) "正在提交…" else if(register) "注册并登录" else if(resetting) "重置密码" else "登录",

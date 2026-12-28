@@ -2,10 +2,10 @@ package cc.novelia.app.ui.settings
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +21,7 @@ import cc.novelia.app.data.catalog.providers
 import cc.novelia.app.data.model.BookCard
 import cc.novelia.app.ui.account.*
 import cc.novelia.app.ui.components.base.AppIconButton
+import cc.novelia.app.ui.components.base.searchClearIcon
 import cc.novelia.app.ui.components.base.AppTextField
 import cc.novelia.app.ui.components.base.friendlyMessage
 import cc.novelia.app.ui.components.base.rememberContentLazyListState
@@ -67,11 +68,9 @@ import cc.novelia.app.ui.i18n.Icon
         Column(Modifier.fillMaxSize().padding(padding)) {
             AppTextField(query, ::search, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 label = { Text("搜索缓存书籍") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = if (query.isEmpty()) null else ({
-                    AppIconButton(onClick = { search("") }) { Icon(Icons.Outlined.Close, "清空搜索") }
-                }),
+                trailingIcon = searchClearIcon(query, { search("") }),
                 singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+                onKeyboardAction = { focus.clearFocus() })
             ProfileDetailList(Modifier.weight(1f), state = listState) {
                 failure?.let { message -> item {
                     ProfileEmptyState("无法读取缓存", message, Icons.Outlined.ErrorOutline, "重试") { retry++ }

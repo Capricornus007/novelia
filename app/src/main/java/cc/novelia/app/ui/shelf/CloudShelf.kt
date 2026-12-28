@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +32,9 @@ import cc.novelia.app.data.model.restoredCloudShelfLocation
 import cc.novelia.app.data.model.Folder
 import cc.novelia.app.data.model.cloudFavoriteFolderOrder
 import cc.novelia.app.data.model.cloudShelfSort
+import cc.novelia.app.data.model.CloudShelfFilter
+import cc.novelia.app.data.model.changeShelfFilter
+import cc.novelia.app.data.model.withCommonShelfFilters
 import cc.novelia.app.data.model.orderedLocalFavoriteFolders
 import cc.novelia.app.data.model.withCloudFavoriteFolderOrder
 import cc.novelia.app.data.model.withCloudShelfSort
@@ -49,6 +53,7 @@ import cc.novelia.app.ui.components.base.ConfirmDialog
 import cc.novelia.app.ui.components.base.EmptyState
 import cc.novelia.app.ui.components.base.TextPrompt
 import cc.novelia.app.ui.components.base.friendlyMessage
+import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
@@ -133,11 +138,12 @@ import cc.novelia.app.ui.i18n.Icon
                     else it.withCloudFavoritesAddedLocally(books, requireNotNull(folder))
                 }
                 managing = false; selection = emptyMap()
-                c.message(when {
+                val summary = when {
                     books.isEmpty() -> "云端暂无${kindLabel}收藏"
                     grouped != null -> "已按云端收藏夹归类 ${books.size} 本，新增 $added 本"
                     else -> "已加入 $added 本到「$folder」" + if(added < books.size) "，${books.size - added} 本已在本地" else ""
-                })
+                }
+                if(added > 0) c.celebrate(summary, Sticker.Celebrate) else c.message(summary)
             } finally { bulkBusy = false; importProgress = null }
         }
     }
@@ -153,6 +159,32 @@ import cc.novelia.app.ui.i18n.Icon
                 cloudFolderChoices(folderOrder.ordered(realFolders, CLOUD_DEFAULT_FOLDER_ID))
             }
             val current = CloudShelfLocation(kind, folderId).resolveFolder(choices)
+            val currentFilter = CloudShelfFilter(account, kind, current?.id?.takeUnless {
+                it == ALL_CLOUD_FAVORITES || choices.size == 1
+            }, sort, filter).normalized()
+            val savedFilters = remember(local.savedShelfFilters, local.cloudFiltersInitialized, account) {
+                local.withCommonShelfFilters(account).savedShelfFilters
+            }
+            val presets = ShelfPresets(savedFilters, currentFilter, CloudShelfFilter(account, kind, sort = sort),
+                folderName = { spec ->
+                    val available = if((spec as CloudShelfFilter).kind == 0) folders.favoredWeb else folders.favoredWenku
+                    available.firstOrNull { it.id == spec.folderId }?.title
+                },
+                select = {
+                    val spec = it as CloudShelfFilter
+                    if(spec.sort != sort) c.store.update { state -> state.withCloudShelfSort(account, spec.sort) }
+                    kind = spec.kind
+                    folderId = spec.folderId.orEmpty()
+                    query = spec.web.query
+                    submitted = spec.web.query
+                    source = spec.web.source
+                    type = spec.web.type
+                    level = spec.web.level
+                    translate = spec.web.translate
+                    page = 0
+                },
+                change = { before, after, first -> c.store.update { it.withCommonShelfFilters(account).changeShelfFilter(before, after, first) } },
+                folders = { if((it as CloudShelfFilter).kind == 0) folders.favoredWeb else folders.favoredWenku })
             // 分页器会预组合邻页，只有实际打开云端书架时才保存选择。
             LaunchedEffect(active, kind, current?.id, local.rememberLastShelfFolder) {
                 if(active && current != null) {
@@ -169,7 +201,9 @@ import cc.novelia.app.ui.i18n.Icon
             val cachedPage = c.uiResults.cloudPages.snapshot(requestKey)?.value
             var pageCount by remember(requestKey) { mutableStateOf(cachedPage?.items?.size) }
             var controlsHeight by remember { mutableIntStateOf(0) }
-            val toolsExpanded = local.shelfControlsExpanded
+            val (toolsExpanded, toggleTools) = rememberShelfControls(maxHeight, local.shelfControlsExpanded) { open ->
+                c.store.update { it.copy(shelfControlsExpanded = open) }
+            }
             val showControlsToggle = !managing && !bulkBusy
             Column(Modifier.fillMaxSize()) {
                 CompactCloudControls(choices, current, { folderId = it; page = 0 }, sort, { value ->
@@ -187,7 +221,7 @@ import cc.novelia.app.ui.i18n.Icon
                     countLabel = pageCount?.let { "本页 $it 本" } ?: "加载中", maxHeight = filterHeight, active = active,
                     visible = !managing, modifier = Modifier.onSizeChanged { controlsHeight = it.height },
                     grid = local.cloudShelfGrid, onToggleLayout = { c.store.update { it.copy(cloudShelfGrid = !it.cloudShelfGrid) } },
-                    folderOrder = folderOrder, collapsed = !toolsExpanded, onOrderFolders = { order ->
+                    folderOrder = folderOrder, collapsed = !toolsExpanded, presets = presets, onOrderFolders = { order ->
                         val isWenku = kind == 1
                         c.action {
                             c.session.ensureCurrent(binding)
@@ -197,9 +231,7 @@ import cc.novelia.app.ui.i18n.Icon
                         if(showControlsToggle) {
                             val hasActiveFilters = (choices.size > 1 && current?.id != ALL_CLOUD_FAVORITES) ||
                                 kind == 1 || filter != CloudWebFilter()
-                            ShelfControlsToggle(toolsExpanded, hasActiveFilters, enabled = active) {
-                                c.store.update { it.copy(shelfControlsExpanded = !it.shelfControlsExpanded) }
-                            }
+                            ShelfControlsToggle(toolsExpanded, hasActiveFilters, enabled = active, onToggle = toggleTools)
                         }
                     }) { close ->
                     DropdownMenuItem({ Text("新建收藏夹") }, { close(); create = true }, leadingIcon = { Icon(Icons.Outlined.Add, null) })
@@ -271,7 +303,7 @@ import cc.novelia.app.ui.i18n.Icon
                     selection = selection.filterKeys { it in result.failed }
                     managing = result.failed.isNotEmpty()
                     if(result.removed.isNotEmpty()) { page = 0; version++ }
-                    c.message(buildList {
+                    if(result.queued.isNotEmpty() || result.failed.isNotEmpty()) c.message(buildList {
                         if(result.removed.isNotEmpty()) add("已取消 ${result.removed.size} 本")
                         if(result.queued.isNotEmpty()) add("${result.queued.size} 本待同步")
                         if(result.failed.isNotEmpty()) add("${result.failed.size} 本失败，已保留选择：${result.failed.values.first().friendlyMessage()}")

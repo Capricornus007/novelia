@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -19,6 +20,7 @@ import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.LibraryState
 import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.components.book.BookRow
+import cc.novelia.app.ui.components.book.bookOpenAction
 import cc.novelia.app.ui.components.book.bookRowStatus
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedSemantics
@@ -42,12 +44,13 @@ import cc.novelia.app.ui.i18n.localizedSemantics
         onDismiss = { reviewing = false })
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = LocalDensity.current
-    val keys = books.map { it.ref.key }
+    val keys = remember(books) { books.map { it.ref.key } }
+    val savedByRef = remember(local.books) { local.books.associateBy { it.book.ref } }
     val columns = shelfGridColumns(maxWidth, local.shelfGridDensity)
     val compactGridCards = compactShelfGridCards(maxWidth, columns)
     val gridRows = remember(books, columns) { books.chunked(columns) }
     val layout = rememberShelfLayoutState(grid, keys, columns, listState = listState, restoredGridState = gridState)
-    val gridHit = rememberShelfGridHitTest(layout.grid, gridRows.map { row -> row.map { it.ref.key } }, columns)
+    val gridHit = rememberShelfGridHitTest(layout.grid, remember(keys, columns) { keys.chunked(columns) }, columns)
     val dragSelection = rememberShelfDragSelection(layout.current(grid), keys, selection.keys, managing, active && !busy,
         onBegin = { onManaging(true) }, onSelection = { chosen ->
             // 另一页的选择不能因本页开始拖选而丢失。
@@ -64,7 +67,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                 onFinish = { onManaging(false); onSelection(emptyMap()) }, tagPrefix = "cloud", selectAllLabel = if(allSelected) "取消本页全选" else "全选本页",
                 onReview = { reviewing = true })
         }
-        ShelfLayoutTransition(grid, Modifier.weight(1f)) { showGrid ->
+        ShelfLayoutTransition(grid, Modifier.weight(1f), active = active && !managing) { showGrid ->
         AppLazyColumn(state = layout.current(showGrid), modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(if(showGrid) 14.dp else 0.dp),
             contentPadding = PaddingValues(top = if(showGrid) 8.dp else 0.dp, bottom = 12.dp),
@@ -77,8 +80,9 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { book -> key(book.ref.key) {
                         val displayed = metadata(book)
-                        val open = { if(!dragSelection.dragging && !busy) { if(managing) toggle(displayed) else onOpenBook(book.ref) } }
-                        ShelfCoverCard(displayed, bookRowStatus(displayed, local.books.firstOrNull { it.book.ref == book.ref },
+                        val openDetails = bookOpenAction(displayed) { onOpenBook(book.ref) }
+                        val open = { if(!dragSelection.dragging && !busy) { if(managing) toggle(displayed) else openDetails() } }
+                        ShelfCoverCard(displayed, bookRowStatus(displayed, savedByRef[book.ref],
                             local.positions[book.ref.key], local.bookUpdates[book.ref.key], account, preferCloud = true), open,
                             Modifier.weight(1f).testTag("cloud-book-${book.ref.key}").localizedSemantics { l ->
                                 selected = if(managing) book.ref.key in selection else book.ref.key == selectedBookKey
@@ -92,7 +96,9 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             } else items(books, key = { it.ref.key }, contentType = { "book" }) { book ->
                 val displayed = metadata(book)
                 val chosen = if(managing) book.ref.key in selection else book.ref.key == selectedBookKey
-                val open = { if(!dragSelection.dragging && !busy) { if(managing) toggle(displayed) else onOpenBook(book.ref) } }
+                val motion = shelfSelectionMotion(managing && chosen)
+                val openDetails = bookOpenAction(displayed) { onOpenBook(book.ref) }
+                val open = { if(!dragSelection.dragging && !busy) { if(managing) toggle(displayed) else openDetails() } }
                 val position = local.positions[book.ref.key]
                 val onRead: (() -> Unit)? = if(local.shelfTapToRead && !managing && position != null && onReadBook != null) ({
                     if(!dragSelection.dragging && !busy) onReadBook(book.ref, position.chapterId)
@@ -103,12 +109,12 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                         onClick(l(if(managing) "切换选择" else if(onRead != null) "继续阅读" else "打开书籍")) { (onRead ?: open)(); true }
                         if(active && !busy) onLongClick(l("选择${book.title}")) { dragSelection.selectOne(book.ref.key); true }
                     }.then(if(chosen) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier),
-                    status = bookRowStatus(displayed, local.books.firstOrNull { it.book.ref == book.ref }, local.positions[book.ref.key], local.bookUpdates[book.ref.key], account, preferCloud = true),
-                    compactMetadata = true,
+                    status = bookRowStatus(displayed, savedByRef[book.ref], local.positions[book.ref.key], local.bookUpdates[book.ref.key], account, preferCloud = true),
+                    compactMetadata = true, coverModifier = motion.cover,
                     onRead = onRead,
                     trailing = {
-                        if(managing) AppCheckbox(book.ref.key in selection, { toggle(displayed) }, enabled = !busy,
-                            modifier = Modifier.localizedSemantics { l -> contentDescription = l("选择${book.title}") })
+                        if(managing) motion.Checkbox({ toggle(displayed) }, enabled = !busy,
+                            modifier = Modifier.semantics { contentDescription = "选择${book.title}" })
                         else actions(displayed) { !dragSelection.dragging && !busy }
                     })
             }
@@ -137,11 +143,11 @@ import cc.novelia.app.ui.i18n.localizedSemantics
         AppScrollColumn(contentModifier = Modifier.padding(bottom = 28.dp).testTag("cloud-selection-menu")) {
             Text("更多操作", Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge)
             Box(Modifier.testTag("cloud-import-all-web")) {
-                MenuRow("导入全部网络小说", "所有云端收藏夹中的网络小说，跨页加入本地", Icons.Outlined.LibraryAdd,
+                MenuRow("导入全部网络小说", Icons.Outlined.LibraryAdd,
                     { more = false; onImportAll(false) })
             }
             Box(Modifier.testTag("cloud-import-all-wenku")) {
-                MenuRow("导入全部文库小说", "所有云端收藏夹中的文库小说，跨页加入本地", Icons.Outlined.LibraryAdd,
+                MenuRow("导入全部文库小说", Icons.Outlined.LibraryAdd,
                     { more = false; onImportAll(true) })
             }
         }

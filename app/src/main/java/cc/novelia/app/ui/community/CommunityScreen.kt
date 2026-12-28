@@ -12,13 +12,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -35,7 +34,6 @@ import cc.novelia.app.ui.components.base.EmptyState
 import cc.novelia.app.ui.components.base.FilterPanelVisibility
 import cc.novelia.app.ui.components.base.PageControls
 import cc.novelia.app.ui.components.base.Screen
-import cc.novelia.app.ui.components.base.displayDate
 import cc.novelia.app.ui.components.base.rememberDebouncedQuery
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.navigation.ObserveForumLogin
@@ -79,7 +77,7 @@ import cc.novelia.app.ui.i18n.Icon
                 ForumAccountAction.BLACKLIST -> c.requireForumLogin { c.go("forum-blacklist") }
                 ForumAccountAction.STRIKES -> c.requireForumLogin { c.go("forum-strikes") }
                 ForumAccountAction.RULES -> c.go("forum-rules")
-                ForumAccountAction.LOGOUT -> c.action("已退出论坛登录") { c.forumSession.logout(); source = 0 }
+                ForumAccountAction.LOGOUT -> c.action { c.forumSession.logout(); source = 0 }
             }
         }
     }) { padding ->
@@ -112,7 +110,8 @@ import cc.novelia.app.ui.i18n.Icon
     val tagId = tagIds[category]
     fun setTag(value: Long?) { tagIds = if(value == null) tagIds - category else tagIds + (category to value) }
     val availableTags = available.firstOrNull { it.slug == category }?.tags.orEmpty()
-    val selectedTagId = tagId?.takeIf { id -> availableTags.any { it.id == id } }
+    val selectedTag = availableTags.firstOrNull { it.id == tagId }
+    val selectedTagId = selectedTag?.id
     LaunchedEffect(availableTags) {
         if(tagId != null && availableTags.none { it.id == tagId }) { setTag(null); setPage(0) }
     }
@@ -129,12 +128,13 @@ import cc.novelia.app.ui.i18n.Icon
         ForumCategoryPager(available, category, { next ->
             category = next; showFeed(0)
         }, Modifier.weight(1f), controls = {
-            ForumFeedControls(when(source) { 1 -> "云端收藏"; 2 -> "我的帖子"; else -> "全部帖子" },
+            ForumFeedControls(when(source) { 1 -> "云端收藏"; 2 -> "我的帖子"; else -> selectedTag?.name ?: "全部帖子" },
                 search, searchExpanded,
                 if(source == 0) "搜索论坛帖子" else "在本页文章中查找",
                 onExpanded = { searchExpanded = it }, onSearch = { search = it; pageNumbers = emptyMap() }) {
-                if(source == 0 && availableTags.isNotEmpty()) ForumTagFilterToggle(tagsExpanded,
-                    availableTags.firstOrNull { it.id == selectedTagId }?.name) { tagsExpanded = !tagsExpanded }
+                if(source == 0 && availableTags.isNotEmpty()) ForumTagFilterToggle(tagsExpanded, selectedTag?.name) {
+                    tagsExpanded = !tagsExpanded
+                }
                 if(source == 0) ForumSortPicker(sort) { sort = it; pageNumbers = emptyMap() }
                 else AppTextButton(onClick = { showFeed(0) }) { Text("返回全部帖子") }
                 AppIconButton(onClick = { optionsOpen = true }, modifier = Modifier.testTag("forum-options-toggle")) {
@@ -191,18 +191,9 @@ import cc.novelia.app.ui.i18n.Icon
     AppLazyColumn(state = scroll, modifier = Modifier.fillMaxSize(), listModifier = Modifier.testTag("forum-article-list")) {
         if(result.items.isEmpty()) item { EmptyState("这里暂时没有文章", "试试其他分类，或调整搜索词。", Icons.Outlined.Forum) }
         items(result.items, key = { it.id }, contentType = { "article" }) { article ->
-            Column(if(reducedMotion) Modifier else Modifier.animateItem(fadeInSpec = tween(AppMotion.Quick), placementSpec = tween(AppMotion.Standard), fadeOutSpec = tween(AppMotion.Exit))) {
-                Column(Modifier.fillMaxWidth().motionClickable { c.go("article/${article.id}") }.padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { if(article.pinned) Icon(Icons.Outlined.PushPin, "置顶", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Text(article.category, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium); if(article.locked) Icon(Icons.Outlined.Lock, "已锁定", Modifier.size(14.dp)); if(article.hidden) Text("已隐藏", style = MaterialTheme.typography.labelMedium) }
-                    Text(article.title, style = MaterialTheme.typography.titleMedium)
-                    ForumTagBadges(article.forumTags)
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("${article.user.username} · ${displayDate(article.updateAt.takeIf { it > 0 } ?: article.createAt)}${if(article.updateAt > article.createAt) " 更新" else ""}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${article.numComments} 评论 · ${article.numViews} 查看", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            }
+            ForumPostRow(article, onOpen = { c.go("article/${article.id}") },
+                modifier = if(reducedMotion) Modifier else Modifier.animateItem(fadeInSpec = tween(AppMotion.Quick),
+                    placementSpec = tween(AppMotion.Standard), fadeOutSpec = tween(AppMotion.Exit)))
         }
         item { PageControls(page, result.pageNumber, changePage) }
         item { AppTextButton(onClick = refresh, Modifier.fillMaxWidth()) { Text("刷新帖子") } }

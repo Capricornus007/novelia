@@ -3,6 +3,7 @@
 package cc.novelia.app.ui.notes
 
 import cc.novelia.app.ui.components.base.AppTextField
+import cc.novelia.app.ui.components.base.searchClearIcon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.account.ProfileDetailCard
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +54,7 @@ import cc.novelia.app.ui.i18n.Icon
     ProfileDetailScreen("书签与笔记", c::back) { padding -> ProfileDetailList(Modifier.padding(padding)) {
         item(key = "note-search") {
             AppTextField(query, { query = it }, label = { Text("搜索书名、章节、摘录或笔记") }, singleLine = true,
+                trailingIcon = searchClearIcon(query, { query = "" }),
                 leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth().testTag("notes-search"))
         }
@@ -63,11 +66,15 @@ import cc.novelia.app.ui.i18n.Icon
                 AppTextButton(onClick = { exporting = true }, enabled = notes.isNotEmpty() && !export.busy) { Text(if(export.busy) "正在导出…" else "导出筛选结果") }
             }
         }
-        if(allNotes.isEmpty()) item { ProfileEmptyState("记下喜欢的句子", "在阅读器长按段落，或点击书签按钮保存。", Icons.Outlined.EditNote) }
-        else if(notes.isEmpty()) item { ProfileEmptyState("没有匹配的笔记", "调整关键词，或查看全部书籍的笔记。", Icons.Outlined.SearchOff, "清空筛选", { query = ""; bookKey = null }) }
+        if(allNotes.isEmpty()) item { ProfileEmptyState("暂无书签与笔记", "长按正文添加笔记", Icons.Outlined.EditNote) }
+        else if(notes.isEmpty()) item { ProfileEmptyState("没有匹配的笔记", icon = Icons.Outlined.SearchOff) }
         items(notes, key = { it.note.id }) { item -> val note = item.note; ProfileDetailCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(item.bookTitle, style = MaterialTheme.typography.titleSmall)
-            Text("${item.chapterTitle} · 第 ${note.paragraph + 1} 段", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${item.chapterTitle} · ${note.paragraphLabel}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (note.marked) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                NoteColorDot(note.markColor)
+                Text(note.markColor.label + "划线", style = MaterialTheme.typography.labelSmall)
+            }
             Text(note.quote, maxLines = 5, style = MaterialTheme.typography.bodyMedium); if(note.text.isNotBlank()) Text(note.text, color = MaterialTheme.colorScheme.primary)
             FlowRow {
                 AppTextButton(onClick = {
@@ -84,8 +91,10 @@ import cc.novelia.app.ui.i18n.Icon
                 }) { Text("分享摘录图片") }
                 AppTextButton(onClick = {
                     c.store.update { it.copy(notes = it.notes.filterNot { n -> n.id == note.id }) }
-                    c.message("笔记已删除", actionLabel = "撤销") {
-                        c.store.update { if(it.notes.any { n -> n.id == note.id }) it else it.copy(notes = it.notes + note) }
+                    c.action {
+                        if(c.notices.showSnackbar("笔记已删除", actionLabel = "撤销", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                            c.store.update { if(it.notes.any { n -> n.id == note.id }) it else it.copy(notes = it.notes + note) }
+                        }
                     }
                 }) { Text("删除") }
             }
@@ -102,10 +111,14 @@ import cc.novelia.app.ui.i18n.Icon
     if(exporting) AppSheet(onDismissRequest = { exporting = false }) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("导出书签与批注", style = MaterialTheme.typography.titleLarge)
-            Text("导出当前书籍与搜索筛选下的 ${notes.size} 条记录，包含摘录、批注和章节位置。")
+            Text("${notes.size} 条 · 摘录、批注与章节位置")
             AppTextButton(onClick = { exporting = false; export.export(notes, NoteExportFormat.Markdown) }, enabled = notes.isNotEmpty()) { Text("Markdown（.md）") }
             AppTextButton(onClick = { exporting = false; export.export(notes, NoteExportFormat.Text) }, enabled = notes.isNotEmpty()) { Text("纯文本（.txt）") }
         }
     }
-    editing?.let { note -> NoteEditorDialog(note, { editing = null }) { value -> c.store.update { it.copy(notes = it.notes.map { n -> if(n.id == note.id) n.copy(text = value) else n }.filter { it.bookmarked || it.text.isNotBlank() || it.selection != null }) } } }
+    editing?.let { note -> NoteEditorDialog(note, { editing = null }) { value ->
+        c.store.update { state ->
+            state.copy(notes = state.notes.map { if(it.id == note.id) it.withEditedText(value) else it })
+        }
+    } }
 }

@@ -139,7 +139,7 @@ gh auth login
 | JDK | `build.sh` 手动配置 → `JAVA_HOME` / `JDK_HOME` / `STUDIO_JDK` → PATH → `/usr/lib/jvm/*` |
 | SDK | 手动配置 → `local.properties` 的 `sdk.dir` → `ANDROID_HOME` / `ANDROID_SDK_ROOT` → `~/Android/Sdk` |
 | Gradle 缓存 | 手动配置 → `GRADLE_USER_HOME` → 项目 `.gradle-home/` |
-| Android 用户目录 | 手动配置 → `ANDROID_USER_HOME` → 项目 `.android/` |
+| Android 用户目录 | 手动配置 → `ANDROID_USER_HOME` → 项目 `.local/android/.android/` |
 
 通常设置环境变量即可：
 

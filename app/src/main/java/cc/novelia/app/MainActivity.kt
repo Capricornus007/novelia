@@ -1,5 +1,6 @@
 package cc.novelia.app
 
+import cc.novelia.app.data.model.LanguageFonts
 import android.net.Uri
 import cc.novelia.app.data.community.ForumLinks
 
@@ -52,6 +53,7 @@ import cc.novelia.app.ui.book.BookScreen
 import cc.novelia.app.ui.book.localSeriesEditorDestination
 import cc.novelia.app.ui.book.EditBookScreen
 import cc.novelia.app.ui.book.GlossaryScreen
+import cc.novelia.app.ui.book.LocalGlossaryDirectory
 import cc.novelia.app.ui.book.WenkuEditorScreen
 import cc.novelia.app.ui.community.ArticleScreen
 import cc.novelia.app.ui.community.CommunityScreen
@@ -64,7 +66,9 @@ import cc.novelia.app.ui.discover.DiscoverScreen
 import cc.novelia.app.ui.discover.RankScreen
 import cc.novelia.app.ui.downloads.DownloadsScreen
 import cc.novelia.app.ui.feedback.ObserveDownloadCelebrations
-import cc.novelia.app.ui.feedback.StickerSnackbarHost
+import cc.novelia.app.ui.feedback.NoticeHost
+import cc.novelia.app.ui.feedback.NoticeStack
+import cc.novelia.app.ui.feedback.ObserveImportCelebrations
 import cc.novelia.app.ui.feedback.LocalStickerPack
 import cc.novelia.app.ui.feedback.StickerPacks
 import cc.novelia.app.ui.feedback.asStickerPack
@@ -90,6 +94,9 @@ import cc.novelia.app.ui.settings.SystemTtsSettingsScreen
 import cc.novelia.app.ui.settings.ChapterCacheScreen
 import cc.novelia.app.ui.discover.KeywordLibraryScreen
 import cc.novelia.app.ui.shelf.AdaptiveLibraryScreen
+import cc.novelia.app.ui.components.book.BookTransitionLayout
+import cc.novelia.app.ui.components.book.BookDetailPane
+import cc.novelia.app.ui.components.book.BookListPane
 import cc.novelia.app.ui.shelf.BookUpdatesScreen
 import cc.novelia.app.ui.shelf.FavoriteSheet
 import cc.novelia.app.ui.shelf.HistoryScreen
@@ -124,7 +131,7 @@ import cc.novelia.app.ui.i18n.localizedText
 private data class AppAppearance(val theme: String, val amoledBlack: Boolean, val squareCorners: Boolean, val squareCornerTargets: Set<SquareCornerTarget>,
     val reducedMotion: Boolean, val eInk: Boolean, val eInkBooks: Set<String>,
     val screenButtons: Boolean, val hideStatusBar: Boolean, val bookStatusBars: Map<String, Boolean>,
-    val readerOrientation: String, val bookOrientations: Map<String, String>, val stickerPackId: String, val preset: ThemePreset?)
+    val readerOrientation: String, val bookOrientations: Map<String, String>, val stickerPackId: String, val preset: ThemePreset?, val interfaceFonts: LanguageFonts)
 
 /** 冷启动或切回前台时，返回栈可能已存在而首屏尚未恢复；此时应保留待处理的分享。 */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -133,7 +140,7 @@ private suspend fun NavHostController.awaitResumedPage() {
 }
 private fun LibraryState.appearance() = AppAppearance(theme, amoledBlack, squareCorners, squareCornerTargets, reducedMotion || reader.eInkMode, reader.eInkMode,
     bookSettings.filterValues { it.eInkMode }.keys, reader.showEInkScreenButtons, reader.hideStatusBar, bookSettings.mapValues { it.value.hideStatusBar },
-    reader.resolvedOrientation, bookSettings.mapValues { it.value.resolvedOrientation }, stickerPackId, themePresets.active)
+    reader.resolvedOrientation, bookSettings.mapValues { it.value.resolvedOrientation }, stickerPackId, themePresets.active, interfaceFonts)
 
 /**
  * Android 生命周期与 Compose 界面的连接点：等待应用初始化，装配主题、控制器和导航图。
@@ -189,10 +196,10 @@ class MainActivity : ComponentActivity() {
             val stickerPacks = remember(localStickers) { StickerPacks.all + localStickers.map { it.asStickerPack() } }
             NoveliaTheme(appearance.theme, squareCorners = appearance.squareCorners, squareCornerTargets = appearance.squareCornerTargets,
                 amoledBlack = appearance.amoledBlack, eInk = appearance.eInk, reducedMotion = appearance.reducedMotion,
-                preset = appearance.preset, imageFile = appearance.preset?.image?.let(app.store.customThemes::imageFile)) {
-                val nav = rememberNavController(); val scope = rememberCoroutineScope(); val snackbar = remember { SnackbarHostState() }
+                interfaceFonts = appearance.interfaceFonts, preset = appearance.preset, imageFile = appearance.preset?.image?.let(app.store.customThemes::imageFile)) {
+                val nav = rememberNavController(); val scope = rememberCoroutineScope(); val notices = remember { NoticeStack() }
                 val source by app.bookSources.state.collectAsStateWithLifecycle()
-                val controller = remember(source.revision) { AppController(app, nav, scope, snackbar) }
+                val controller = remember(source.revision) { AppController(app, nav, scope, notices) }
                 key(source.revision) {
                 val bookSync = rememberBookSyncPresentation(controller)
                 val bookList = rememberBookListPresentation(controller)
@@ -206,11 +213,12 @@ class MainActivity : ComponentActivity() {
                     FavoriteSheet(controller, book, initialCloud = controller.pendingFavoriteCloud) { controller.pendingFavorite = null }
                 }
                 val recoveryIssue by app.store.recoveryIssue.collectAsStateWithLifecycle()
-                LaunchedEffect(app) { app.store.persistenceError.filterNotNull().collect { snackbar.showSnackbar(localizedText(it)) } }
+LaunchedEffect(app) { app.store.persistenceError.filterNotNull().collect { notices.showSnackbar(localizedText(it)) } }
                 // 恢复保护优先于普通导航，避免损坏状态下继续执行会修改书库的页面操作。
                 if(recoveryIssue != null) {
-                    Scaffold(snackbarHost = { StickerSnackbarHost(snackbar) }) { padding ->
-                        Box(Modifier.fillMaxSize().padding(padding)) { LibraryBackupScreen(controller) }
+                    Box(Modifier.fillMaxSize()) {
+                        Scaffold { padding -> Box(Modifier.fillMaxSize().padding(padding)) { LibraryBackupScreen(controller) } }
+                        NoticeHost(notices)
                     }
                     return@CompositionLocalProvider
                 }
@@ -267,12 +275,10 @@ class MainActivity : ComponentActivity() {
                 var shelfSelectionMode by remember { mutableStateOf(false) }
                 val updateShelfSelection: (Boolean) -> Unit = remember { { shelfSelectionMode = it } }
                 val hideShelfNavigation = compactShelfDetail || shelfSelectionMode
+                ReaderWindowHost(app.store, readingKey) { backdrop, readerSettings ->
+                Box(Modifier.fillMaxSize()) {
                 Scaffold(modifier = Modifier.fillMaxSize().themePaper(MaterialTheme.colorScheme.background, LocalThemeWallpaper.current, anchorBars = true),
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = {
-                    Box(Modifier.padding(bottom = if(route in roots) navigationBarHeight else 0.dp)) {
-                        StickerSnackbarHost(snackbar)
-                    }
-                }) { padding ->
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) { padding ->
                     val bottomPadding = PaddingValues(bottom = padding.calculateBottomPadding())
                     // 编辑页等二级页面也有系统导航区，延续底栏材质直到手势条。
                     if (route?.startsWith("reader/") != true && LocalThemePreset.current?.bottomBar?.enabled == true &&
@@ -293,7 +299,7 @@ class MainActivity : ComponentActivity() {
                             navigationBarHeight = barHeight
                             navigationRailWidth = railWidth
                         }
-                        ReaderWindowHost(app.store, readingKey) { backdrop ->
+                        BookTransitionLayout {
                         NavHost(nav, startDestination = "shelf", modifier = backdrop.fillMaxSize(), enterTransition = {
                             if(reducedMotion || staticReader(initialState) || staticReader(targetState)) return@NavHost EnterTransition.None
                             val from = roots.indexOf(initialState.destination.route)
@@ -314,6 +320,7 @@ class MainActivity : ComponentActivity() {
                             appPageExitTransition(travel, back = true)
                         }) {
                             composable("shelf") { entry ->
+                                ObserveImportCelebrations(controller, entry.destination.route)
                                 RootDestinationLayout(hideBottomNavigation = compactShelfDetail || shelfSelectionMode) {
                                     CompositionLocalProvider(LocalRootSelectionMode provides updateShelfSelection) {
                                         AdaptiveLibraryScreen(controller, entry.savedStateHandle,
@@ -327,12 +334,14 @@ class MainActivity : ComponentActivity() {
                                 RootDestinationLayout {
                                     val focusSearch by remember(entry) { entry.savedStateHandle.getStateFlow(FOCUS_DISCOVER_SEARCH, false) }
                                         .collectAsStateWithLifecycle()
-                                    DiscoverScreen(controller, entry.arguments?.getString("query").orEmpty(),
-                                        initialCategory = entry.arguments?.getString("category")?.toIntOrNull(),
-                                        focusSearch = focusSearch, onSearchFocused = { entry.savedStateHandle[FOCUS_DISCOVER_SEARCH] = false })
+                                    BookListPane(entry.id) {
+                                        DiscoverScreen(controller, entry.arguments?.getString("query").orEmpty(),
+                                            initialCategory = entry.arguments?.getString("category")?.toIntOrNull(),
+                                            focusSearch = focusSearch, onSearchFocused = { entry.savedStateHandle[FOCUS_DISCOVER_SEARCH] = false })
+                                    }
                                 }
                             }
-                            composable("rank") { RankScreen(controller) }
+                            composable("rank") { entry -> BookListPane(entry.id) { RankScreen(controller) } }
                             composable("wenku-new") { WenkuEditorScreen(controller) }
                             composable(COMMUNITY_ROUTE) { entry ->
                                 RootDestinationLayout {
@@ -342,7 +351,10 @@ class MainActivity : ComponentActivity() {
                             composable("profile") {
                                 RootDestinationLayout { ProfileScreen(controller) }
                             }
-                            composable("book/{provider}/{id}") { BookScreen(controller, BookRef(it.arguments!!.getString("provider")!!, it.arguments!!.getString("id")!!), navigationState = it.savedStateHandle) }
+                            composable("book/{provider}/{id}") { entry ->
+                                val ref = BookRef(entry.arguments!!.getString("provider")!!, entry.arguments!!.getString("id")!!)
+                                BookDetailPane(ref.key) { BookScreen(controller, ref, navigationState = entry.savedStateHandle) }
+                            }
                             localSeriesEditorDestination(controller)
                             composable("reader/{provider}/{id}/{chapter}") { ReaderScreen(controller, BookRef(it.arguments!!.getString("provider")!!, it.arguments!!.getString("id")!!), it.arguments!!.getString("chapter")!!) }
                             composable("article/{id}") {
@@ -372,7 +384,10 @@ class MainActivity : ComponentActivity() {
                             composable("webdav-server") { Box(Modifier.consumeWindowInsets(WindowInsets.navigationBars)) { WebDavServerScreen(controller) } }
                             composable("tts-settings") { SystemTtsSettingsScreen(controller) }
                             composable("updates") { BookUpdatesScreen(controller) }
-                            composable("downloads") { DownloadsScreen(controller) }
+                            composable("downloads") { entry ->
+                                ObserveImportCelebrations(controller, entry.destination.route)
+                                DownloadsScreen(controller)
+                            }
                             composable("tools") { ToolsScreen(controller) }
                             // 保留已移除功能的路由，使升级前保存的返回栈仍能恢复。
                             composable("ocr") {
@@ -385,6 +400,9 @@ class MainActivity : ComponentActivity() {
                             composable("history") { HistoryScreen(controller) }
                             composable("reading-stats?book={book}") { ReadingStatisticsScreen(controller, it.arguments?.getString("book")) }
                             composable("glossary/{provider}/{id}") { GlossaryScreen(controller, BookRef(it.arguments!!.getString("provider")!!, it.arguments!!.getString("id")!!)) }
+                            composable("local-glossaries") { LocalGlossaryDirectory(controller) }
+                            composable("local-glossary/{provider}/{id}") { GlossaryScreen(controller, BookRef(it.arguments!!.getString("provider")!!, it.arguments!!.getString("id")!!),
+                                local = true, bookTitle = it.savedStateHandle["localGlossaryTitle"]) }
                             composable("edit/{provider}/{id}") { EditBookScreen(controller, BookRef(it.arguments!!.getString("provider")!!, it.arguments!!.getString("id")!!)) }
                             composable("about") { AboutScreen(controller) }
                             composable("licenses") { OpenSourceLicensesScreen(controller) }
@@ -400,6 +418,9 @@ class MainActivity : ComponentActivity() {
                                 onExpandedChanged = { edgeToolbarExpanded = it })
                         }
                     }
+                }
+                NoticeHost(notices, readerSettings)
+                }
                 }
                 }
                 }

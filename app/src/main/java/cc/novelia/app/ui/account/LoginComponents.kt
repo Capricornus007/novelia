@@ -1,5 +1,7 @@
 package cc.novelia.app.ui.account
 
+import cc.novelia.app.ui.components.base.AppFilterChip
+
 import cc.novelia.app.ui.theme.DefaultShapes
 import cc.novelia.app.ui.theme.appControlShape
 import cc.novelia.app.data.model.SquareCornerTarget
@@ -7,10 +9,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import cc.novelia.app.ui.components.base.AppTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,11 +29,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import cc.novelia.app.data.network.BookSource
 import cc.novelia.app.data.network.SourceSelection
 import cc.novelia.app.ui.components.base.AppChipFlowRow
+import cc.novelia.app.ui.components.base.AppLoadingIndicator
 import cc.novelia.app.ui.components.base.AppScrollColumn
 import cc.novelia.app.ui.components.base.FilterPanelExpandIcon
 import cc.novelia.app.ui.feedback.StickerCompanion
@@ -110,20 +114,20 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     enabled: Boolean,
     first: Boolean = false,
     last: Boolean = false,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    obscurePassword: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    onKeyboardAction: KeyboardActionHandler? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val shape = appRoundedCornerShape(topStart = if(first) 24.dp else 6.dp, topEnd = if(first) 24.dp else 6.dp,
         bottomStart = if(last) 24.dp else 6.dp, bottomEnd = if(last) 24.dp else 6.dp, target = SquareCornerTarget.Controls)
     val border = profileCardBorder()
     val colors = MaterialTheme.colorScheme
-    TextField(value, onValueChange,
+    AppTextField(value, onValueChange,
         modifier = Modifier.fillMaxWidth().testTag(tag).then(if(border != null) Modifier.border(border, shape) else Modifier),
         enabled = enabled, singleLine = true, label = { Text(label) }, shape = shape,
         leadingIcon = { Icon(icon, null, Modifier.size(22.dp)) }, trailingIcon = trailingIcon,
-        visualTransformation = visualTransformation, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+        obscurePassword = obscurePassword, keyboardOptions = keyboardOptions, onKeyboardAction = onKeyboardAction,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = colors.surfaceContainer, unfocusedContainerColor = colors.surfaceContainerLow,
             disabledContainerColor = colors.surfaceContainerLow,
@@ -158,7 +162,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 AppChipFlowRow {
                     BookSource.entries.forEach { source ->
-                        FilterChip(selected = selected.source == source,
+                        AppFilterChip(selected = selected.source == source,
                             enabled = enabled && (source == BookSource.ORIGINAL || selected.hasAccessToken),
                             modifier = Modifier.testTag("login-source-${source.id}"),
                             label = { Text(source.title) }, onClick = { onSelect(source) },
@@ -180,7 +184,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     val color = if(error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if(loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        if(loading) AppLoadingIndicator(Modifier.size(18.dp), color = color)
         else Icon(if(error) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle, null, Modifier.size(18.dp), tint = color)
         Text(message, style = MaterialTheme.typography.bodyMedium, color = color)
     }

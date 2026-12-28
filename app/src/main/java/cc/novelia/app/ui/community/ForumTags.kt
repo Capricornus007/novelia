@@ -1,5 +1,7 @@
 package cc.novelia.app.ui.community
 
+import cc.novelia.app.ui.components.base.AppFilterChip
+
 import cc.novelia.app.ui.theme.DefaultShapes
 import cc.novelia.app.ui.theme.appControlShape
 import cc.novelia.app.ui.components.base.AppBadge
@@ -10,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FilterAlt
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -62,7 +65,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             tags.sortedBy { it.sortOrder }.distinctBy { it.id }.forEach { tag ->
                 val selected = tag.id in selectedIds
-                FilterChip(selected = selected, enabled = enabled && (selected || selectedIds.size < ForumRules.TAG_LIMIT),
+                AppFilterChip(selected = selected, enabled = enabled && (selected || selectedIds.size < ForumRules.TAG_LIMIT),
                     onClick = { onSelect(if(selected) selectedIds - tag.id else selectedIds + tag.id) },
                     leadingIcon = if(selected) ({ Icon(Icons.Outlined.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
                     label = { Text(tag.name) }, colors = forumTagChipColors(tag.color),
@@ -76,11 +79,11 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     if(tags.isEmpty()) return
     Row(Modifier.fillMaxWidth().testTag("forum-tag-filter").appHorizontalScroll(rememberScrollState())
         .padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(selected = selectedId == null, onClick = { onSelect(null) }, label = { Text("全部标签") },
+        AppFilterChip(selected = selectedId == null, onClick = { onSelect(null) }, label = { Text("全部标签") },
             leadingIcon = if(selectedId == null) ({ Icon(Icons.Outlined.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
             shape = appControlShape(DefaultShapes.small))
         tags.sortedBy { it.sortOrder }.distinctBy { it.id }.forEach { tag ->
-            FilterChip(selected = selectedId == tag.id, onClick = { onSelect(if(selectedId == tag.id) null else tag.id) },
+            AppFilterChip(selected = selectedId == tag.id, onClick = { onSelect(if(selectedId == tag.id) null else tag.id) },
                 leadingIcon = if(selectedId == tag.id) ({ Icon(Icons.Outlined.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
                 label = { Text(tag.name) }, colors = forumTagChipColors(tag.color),
                 shape = appControlShape(DefaultShapes.small))

@@ -20,6 +20,7 @@ import cc.novelia.app.ui.theme.appRoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,7 +68,7 @@ import cc.novelia.app.ui.i18n.Text
             onNavigate = { c.go(it) }, onLogout = { logout = true }, modifier = Modifier.padding(padding))
     }
     if(logout) ConfirmDialog("退出登录？", "将同时退出当前线路的主站和论坛登录。本地小说、下载和笔记仍保留在此设备。", { logout = false }, confirmLabel = "退出登录") {
-        c.action("已退出主站和论坛登录") { c.session.logoutWithForum(c.forumSession) }
+        c.action { c.session.logoutWithForum(c.forumSession) }
     }
 }
 

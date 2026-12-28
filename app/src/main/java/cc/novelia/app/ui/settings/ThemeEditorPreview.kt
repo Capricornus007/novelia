@@ -1,5 +1,7 @@
 package cc.novelia.app.ui.settings
 
+import cc.novelia.app.ui.components.base.AppFilterChip
+
 import cc.novelia.app.data.model.SquareCornerTarget
 
 import androidx.compose.foundation.BorderStroke
@@ -8,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,7 +48,7 @@ import cc.novelia.app.ui.i18n.localizedClickable
                 Text("点按顶栏或底栏可调整", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
             listOf("浅色", "深色").forEachIndexed { i, text ->
-                FilterChip(selected = dark == (i == 1), onClick = { onDarkChange(i == 1) }, label = { Text(text) },
+                AppFilterChip(selected = dark == (i == 1), onClick = { onDarkChange(i == 1) }, label = { Text(text) },
                     shape = appControlShape(DefaultShapes.small))
                 if (i == 0) Spacer(Modifier.width(6.dp))
             }

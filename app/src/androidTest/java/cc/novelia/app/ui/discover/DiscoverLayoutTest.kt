@@ -2,6 +2,8 @@ package cc.novelia.app.ui.discover
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -146,7 +148,7 @@ class DiscoverLayoutTest {
         compose.setContent {
             AppInteractionMode(eInk = false, reducedMotion = reduced) {
                 MaterialTheme {
-                    DiscoverSearchLayout("", "", false, {}, {}, {}, actions = {
+                    DiscoverSearchLayout(rememberTextFieldState(), "", false, {}, {}, actions = {
                         if(wenku) IconButton(onClick = {}) { Text("新建") }
                         IconButton(onClick = {}) { Text("排行") }
                     }) { Box(Modifier.fillMaxSize()) }
@@ -168,10 +170,92 @@ class DiscoverLayoutTest {
         assertEquals(fullWidth, searchWidth())
         compose.mainClock.autoAdvance = true
     }
-    private var query by mutableStateOf("魔法")
+    private val queryField = TextFieldState("魔法")
+    private val query get() = queryField.text.toString()
     private var submitted by mutableStateOf("魔法")
     private var editing by mutableStateOf(false)
     private var searches = 0
+
+    private fun searchTextLeft() = compose.onNodeWithTag(
+        if(editing) "discover-search-input" else "discover-search-label", useUnmergedTree = true
+    ).getUnclippedBoundsInRoot().left.value
+
+    @Test fun editingSlidesSearchTextInBothDirectionsWithoutAnInitialJump() {
+        org.junit.Assume.assumeTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
+        showSearch()
+        val resting = searchTextLeft()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { editing = true }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("切换到输入框时文字应保持原位", resting, searchTextLeft(), 1f)
+            compose.mainClock.advanceTimeBy(96)
+            val entering = searchTextLeft()
+            compose.mainClock.advanceTimeBy(300)
+            val active = searchTextLeft()
+            assertEquals("收起放大镜和间距", 28f, resting - active, 1f)
+            assertTrue("文字应逐步左移", entering > active && entering < resting)
+
+            compose.runOnIdle { editing = false }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("切换回搜索词时文字应保持原位", active, searchTextLeft(), 1f)
+            compose.mainClock.advanceTimeBy(96)
+            val leaving = searchTextLeft()
+            assertTrue("文字应逐步右移", leaving > active && leaving < resting)
+            compose.mainClock.advanceTimeBy(300)
+            assertEquals(resting, searchTextLeft(), .01f)
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    @Test fun reopeningDuringExitRestoresFocusWithoutSubmittingOrClearing() {
+        showSearch()
+        val bar = compose.onNodeWithTag("discover-search-bar")
+        val input = compose.onNodeWithTag("discover-search-input")
+        bar.performClick()
+        input.performTextReplacement("旅行")
+        val active = searchTextLeft()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { editing = false }
+            compose.mainClock.advanceTimeBy(96)
+            input.assertDoesNotExist()
+            compose.onNodeWithTag("discover-search-clear").assertDoesNotExist()
+            compose.onNodeWithContentDescription("搜索").assertDoesNotExist()
+            bar.performSemanticsAction(SemanticsActions.OnClick) { it() }
+            compose.mainClock.advanceTimeBy(320)
+            input.assertIsFocused().assertTextContains("旅行")
+            assertEquals(active, searchTextLeft(), .01f)
+            compose.runOnIdle { assertEquals("魔法", submitted); assertEquals(0, searches) }
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    @Test fun eInkMovesSearchTextToItsFinalPositionImmediately() {
+        showSearch(eInk = true)
+        val resting = searchTextLeft()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { editing = true }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(28f, resting - searchTextLeft(), 1f)
+            compose.runOnIdle { editing = false }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(resting, searchTextLeft(), .01f)
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    @Test fun clearingSearchKeepsFocusAndDoesNotSubmitTheDraft() {
+        showSearch()
+        compose.onNodeWithTag("discover-search-bar").performClick()
+        compose.onNodeWithTag("discover-search-clear").performClick()
+        compose.onNodeWithTag("discover-search-clear").assertDoesNotExist()
+        compose.onNodeWithTag("discover-search-input").assertIsFocused().performTextInput("旅行")
+        compose.onNodeWithTag("discover-search-clear").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("旅行", query)
+            assertEquals("魔法", submitted)
+            assertEquals(0, searches)
+        }
+    }
 
     @Test fun inlineSearchAppendsOnEntryAndAfterSubmissionButRespectsManualSelection() {
         showSearch()
@@ -278,7 +362,7 @@ class DiscoverLayoutTest {
             AppInteractionMode(eInk = eInk, reducedMotion = eInk) {
                 MaterialTheme {
                     val state = rememberLazyListState(initialIndex)
-                    DiscoverSearchLayout(query, submitted, editing, { query = it }, { editing = it },
+                    DiscoverSearchLayout(queryField, submitted, editing, { editing = it },
                         { submitted = query.trim(); searches++ }) { onPageTurn ->
                         AppLazyColumn(Modifier.fillMaxSize(), state = state,
                             listModifier = Modifier.testTag("discover-test-results"), onPageTurn = onPageTurn) {

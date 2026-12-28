@@ -8,18 +8,22 @@
 
 | 路由 | 用途 |
 | --- | --- |
-| `shelf`、`discover?query={query}`、`community`、`profile` | 四个根标签 |
+| `shelf`、`discover?query={query}&category={category}`、`community?category={category}&query={query}`、`profile` | 书架、发现、社区、我的四个根标签 |
 | `rank`、`keywords` | 排行榜、标签库 |
 | `book/{provider}/{id}`、`reader/{provider}/{id}/{chapter}` | 书籍详情、阅读器 |
+| `local-series/edit/{id}?folder={folderId}&volumes={volumes}` | 新建或编辑本地总集 |
 | `article/{id}`、`compose?article={article}&draft={draft}` | 文章详情、新建/编辑/续写草稿 |
 | `login`、`forum-login` | 小说服务登录、独立论坛登录 |
-| `forum-rules`、`forum-strikes` | 社区守则、处罚记录 |
+| `forum-rules`、`forum-strikes`、`forum-blacklist`、`forum-history` | 社区守则、处罚记录、论坛黑名单、论坛浏览历史 |
 | `settings?section={section}`、`backup`、`sync` | 设置分类（section 可省略）、资料备份、网络与同步；`section=NETWORK` 与 `sync` 共用页面 |
+| `sticker-packs`、`custom-themes`、`tts-settings` | 贴纸集、自定义主题、系统朗读设置 |
+| `chapter-cache`、`unidentified-chapters`、`cached-chapter/{file}?book={book}` | 章节缓存管理、未识别的旧版缓存、按文件阅读缓存章节 |
 | `edge-toolbar`、`edge-toolbar-edit` | 边缘工具栏偏好、快捷入口编辑 |
 | `webdav`、`webdav-server` | WebDAV 同步、服务器配置 |
 | `updates`、`downloads`、`tools` | 更新中心、下载、文件工具 |
-| `notes`、`blocked`、`history` | 笔记、屏蔽、阅读历史 |
+| `notes`、`blocked`、`history`、`reading-stats?book={book}` | 笔记、屏蔽、阅读历史、阅读统计 |
 | `wenku-new`、`edit/{provider}/{id}`、`glossary/{provider}/{id}` | 文库创建、资料编辑、术语 |
+| `local-glossaries`、`local-glossary/{provider}/{id}` | 本地术语表列表、单书本地术语表 |
 | `about`、`licenses`、`web?url={url}` | 关于、许可证、网页兜底 |
 | `ocr` | 旧返回栈兼容入口，重定向至工具页 |
 
@@ -39,6 +43,15 @@ c.openMarkdownLink(url, baseUrl)
 
 设置分类保留页内导航和 `rememberSaveable` 分类恢复，通过 `SeekableTransitionState` 驱动整页 `AnimatedContent`，标题与内容一起进出。设置与根导航复用 [AppPageMotion.kt](../../app/src/main/java/cc/novelia/app/ui/theme/AppPageMotion.kt) 的 24 dp 位移、220 ms 入场/位移及 120 ms 淡出；返回反向播放，不启用尺寸动画。退场页面隐藏无障碍入口；静态模式及转场中开启减少动效直接完成切换，不重建当前页面的记忆状态。
 
+## 操作与提示
+
+设置页可解释选项的作用和取舍。其他页面优先用图标、短标题和控件状态引导操作。
+
+- 菜单用 `MenuRow` 显示图标和动作。只有当前归属、处理范围或操作后果需要补充时才加副标题。当前选项用勾选标记，读屏同步报告选中状态。
+- 空列表用 `EmptyState` 或 `ProfileEmptyState` 显示图标和简短标题。已有清空、添加或重试入口时，避免重复按钮和操作说明。
+- 复杂规则可放进 `HelpButton` 或折叠区。输入错误就近显示，影响数据、权限、费用或隐私的提示放在确认操作之前。
+- 图标按钮提供明确的读屏名称，装饰图标无需重复朗读旁边的文字。电子纸和单色主题用形状、勾选或线条区分状态。
+
 ## 边缘工具栏覆盖层
 
 [EdgeToolbar.kt](../../app/src/main/java/cc/novelia/app/ui/toolbar/EdgeToolbar.kt) 挂在 `NavHost` 同级，观察工具栏偏好和活动下载数量的轻量投影。圆点与面板不改变正文视口；面板一次测量后按圆点中心定位并夹在可用区域内，内容超高时滚动。根导航报告实际底栏高度和侧栏宽度，阅读器按导航项 ID 报告菜单、阻挡浮层及上下工具栏高度，避免退出中的旧章节影响当前页面。
@@ -53,7 +66,9 @@ c.openMarkdownLink(url, baseUrl)
 
 ## 状态和异步加载
 
-应用启动先显示 [StartupScreen](../../app/src/main/java/cc/novelia/app/startup/StartupScreen.kt)，按书库、连接配置和会话、标签、界面缓存的实际准备步骤更新状态。`NoveliaApplication.initialization` 在 IO 作用域完成这些准备，`MainActivity` 观察 `startup.progress`，完成后才装配主导航。初始化失败保留加载界面，点击重试继续；协程取消不会转成可重试错误。加载页不添加最短等待，已有进程恢复时可直接进入主界面。网络更新检查、同步和清理仍按后台任务运行。
+冷启动时，[StartupScreen](../../app/src/main/java/cc/novelia/app/startup/StartupScreen.kt) 依次显示“读取书库”和“准备连接”。`NoveliaApplication.initialization` 在 IO 作用域读取书库、书源线路和小说会话。`MainActivity` 观察 `startup.progress`，就绪后装配主导航。初始化失败时保留加载界面，点击重试可继续。协程取消不会转成可重试错误。加载页不设最短等待时间，已有进程恢复时可直接进入主界面。
+
+主界面显示首帧后，应用在后台收集书架标签并扫描贴纸集和草稿。后台 WebDAV 同步也可以触发同一次标签收集。这些任务不阻塞主导航，更新检查、同步和清理也在后台运行。
 
 | 状态 | 放置方式 |
 | --- | --- |
@@ -77,11 +92,14 @@ c.openMarkdownLink(url, baseUrl)
 
 | 条件 | 当前行为 |
 | --- | --- |
-| Activity 可用宽度至少 600 dp | 根标签改用侧边导航 |
-| 书架局部宽度至少 840 dp | 书架与详情双栏 |
-| 阅读器局部宽度至少 840 dp | 常驻目录侧栏 |
+| 根导航可用宽度至少 600 dp | 根标签改用侧边导航 |
+| 书架可用宽度至少 840 dp | 书架与详情双栏 |
+| 书架宽度不足 840 dp、高度至少 480 dp | 扣除书架栏和分隔线后，剩余宽度足够显示详情时也用双栏。详情至少需要 400 dp，大字号下最多需要 480 dp |
+| 阅读器可用宽度至少 840 dp | 关闭双页模式且开启宽屏目录时显示目录侧栏。双页模式用浮层显示目录 |
 | 减少动效或系统关闭动画 | 取消动画、波纹和弹性反馈 |
 | 电子纸 | 使用静态交互，通用列表支持按屏翻动 |
+
+静态模式通过 `appReducedMotion()` 判断。根导航、页签、筛选项和输入框需要同时处理 Material 控件内部的选中、焦点和颜色过渡。无确定进度的加载条在静态模式显示三个点，有确定进度时直接显示实际值。仅电子纸模式使用按屏手势，单独开启减少动效仍可拖动列表。
 
 断点依据**组件可用宽度**。侧边导航已经占用的空间会影响子页面，不能仅按设备型号判断双栏。
 

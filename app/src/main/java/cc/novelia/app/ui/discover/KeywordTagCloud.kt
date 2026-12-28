@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.discover
 
+import cc.novelia.app.ui.theme.LocalInterfaceFaces
 import cc.novelia.app.ui.components.base.AppLinearProgressIndicator
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -34,10 +35,11 @@ private data class MeasuredKeyword(val entry: KeywordEntry, val width: Int)
 @Composable internal fun KeywordTagCloud(
     entries: List<KeywordEntry>, included: List<String>, excluded: List<String>,
     onClick: (KeywordEntry) -> Unit, modifier: Modifier = Modifier,
-    searchableOnly: Boolean = false,
+    searchableOnly: Boolean = false, showState: Boolean = false,
 ) {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
+    val faces = LocalInterfaceFaces.current
     val fonts = LocalFontFamilyResolver.current
     val style = MaterialTheme.typography.labelLarge
     val includedSet = remember(included) { included.toSet() }
@@ -46,9 +48,9 @@ private data class MeasuredKeyword(val entry: KeywordEntry, val width: Int)
     BoxWithConstraints(modifier) {
         val available = with(density) { (maxWidth - 40.dp).roundToPx().coerceAtLeast(1) }
         val spacing = with(density) { ChipSpacing.roundToPx() }
-        val horizontalPadding = with(density) { 32.dp.roundToPx() }
+        val horizontalPadding = with(density) { (if(showState) 48.dp else 32.dp).roundToPx() }
         val minimumWidth = with(density) { 48.dp.roundToPx() }
-        val rows by produceState<List<List<MeasuredKeyword>>?>(null, entries, available, density, direction, fonts, style) {
+        val rows by produceState<List<List<MeasuredKeyword>>?>(null, entries, available, density, direction, fonts, style, faces, showState) {
             value = null
             value = withContext(Dispatchers.Default) {
                 // 每轮任务独享测量器，取消或替换的搜索不共享可变测量缓存。
@@ -58,7 +60,7 @@ private data class MeasuredKeyword(val entry: KeywordEntry, val width: Int)
                 var used = 0
                 entries.forEach { entry ->
                     ensureActive()
-                    val width = (measurer.measure(entry.label, style, softWrap = false).size.width + horizontalPadding + 1)
+                    val width = (measurer.measure(faces.interfaceText(entry.label), style, softWrap = false).size.width + horizontalPadding + 1)
                         .coerceAtLeast(minimumWidth).coerceAtMost(available)
                     if(row.isNotEmpty() && used + spacing + width > available) {
                         packed += row; row = mutableListOf(); used = 0
@@ -84,7 +86,7 @@ private data class MeasuredKeyword(val entry: KeywordEntry, val width: Int)
                             }
                             KeywordSelectionChip(entry.label, state, { onClick(entry) },
                                 modifier = Modifier.width(with(density) { width.toDp() }).testTag("library-tag-${entry.original}"),
-                                enabled = !searchableOnly || KeywordCatalog.canSearch(entry.original), maxLines = 2)
+                                enabled = !searchableOnly || KeywordCatalog.canSearch(entry.original), maxLines = 2, showState = showState)
                         }
                     }
                 }

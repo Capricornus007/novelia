@@ -7,6 +7,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import cc.novelia.app.ui.components.base.AppPageTabs
 import androidx.compose.material3.Tab
 import cc.novelia.app.ui.i18n.Text
+import cc.novelia.app.ui.components.base.SectionTabs
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -40,12 +41,10 @@ import kotlinx.coroutines.launch
     }
     Column(modifier.fillMaxSize()) {
         val titles = listOf("我的书架", "本地文件", "云端收藏")
-        AppPageTabs(pager.currentPage, titles.size) { index ->
-            Tab(pager.currentPage == index, onClick = {
-                scope.launch {
-                    if(reducedMotion) pager.scrollToPage(index) else pager.animateScrollToPage(index)
-                }
-            }, enabled = enabled, text = { Text(titles[index]) }, modifier = Modifier.testTag("shelf-tab-$index"))
+        SectionTabs(pager.currentPage, titles, listOf("书架", "本地", "云端"), "shelf-tab", enabled) { index ->
+            scope.launch {
+                if(reducedMotion) pager.scrollToPage(index) else pager.animateScrollToPage(index)
+            }
         }
         controls()
         AppHorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("shelf-pager"), userScrollEnabled = enabled,

@@ -2,6 +2,7 @@ package cc.novelia.app.data.model
 
 import cc.novelia.app.reader.ReaderTapZoneMap
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 /** 不透明 RGB 配色作为一组保存和同步，避免混用不同设备的文字与背景颜色。 */
 @Serializable data class ReaderCustomColors(
@@ -17,6 +18,7 @@ import kotlinx.serialization.Serializable
     val mode: String? = null,
     val engines: List<String>? = null,
     val parallel: Boolean? = null,
+    val autoRefreshTranslations: Boolean? = null,
     val fontSize: Float? = null,
     val lineHeight: Float? = null,
     val weight: Boolean? = null,
@@ -40,6 +42,7 @@ import kotlinx.serialization.Serializable
     val paragraphSpacing: Float? = null,
     val showScrollPageButtons: Boolean? = null,
     val pullToNextChapter: Boolean? = null,
+    val continuousChapters: Boolean? = null,
     val showProgressBar: Boolean? = null,
     val showReadingStatusBar: Boolean? = null,
     val speechContinueChapters: Boolean? = null,
@@ -51,6 +54,7 @@ import kotlinx.serialization.Serializable
     val customColors: ReaderCustomColors? = null,
     val fontFamily: String? = null,
     val customFont: ReaderCustomFont? = null,
+    val languageFonts: LanguageFonts? = null,
     val horizontalMargin: Float? = null,
     val verticalMargin: Float? = null,
     val showWideToc: Boolean? = null,
@@ -65,6 +69,7 @@ import kotlinx.serialization.Serializable
     val showEpubRuby: Boolean? = null,
     val epubFootnotePopup: Boolean? = null,
     val showEpubStyles: Boolean? = null,
+    val showReferenceMarks: Boolean? = null,
     val rowShowPartialLines: Boolean? = null,
     val letterSpacing: Float? = null,
     val nightReading: Boolean? = null,
@@ -86,6 +91,7 @@ import kotlinx.serialization.Serializable
  */
 @Serializable data class ReaderSettings(
     val mode: String = "zh", val engines: List<String> = listOf("sakura", "gpt", "youdao"), val parallel: Boolean = false,
+    val autoRefreshTranslations: Boolean = true,
     val fontSize: Float = 19f, val lineHeight: Float = 1.8f, val weight: Boolean = false, val width: Float = 720f,
     val indent: Boolean = true, val theme: String = "system", val secondaryAlpha: Float = .65f, val underline: Boolean = false,
     val keepScreenOn: Boolean = false, val volumeKeys: Boolean = false, val paged: Boolean = false, val eInkMode: Boolean = false,
@@ -95,13 +101,14 @@ import kotlinx.serialization.Serializable
     val paginationMode: String = if(eInkMode || scrollPageTurn || horizontalPageTurn) "auto" else "scroll",
     val showPageButtons: Boolean = paged || paginationMode in listOf("auto", "row"),
     val beforeEInk: ReaderPagingState? = null, val eInkPreferences: ReaderPagingState? = null,
-    val toolbarTransparency: Float = if(eInkMode) 0f else .25f,
+    val toolbarTransparency: Float = 0f,
     val prefetchChapters: Int = 3, val prefetchWifiOnly: Boolean = true,
     val paragraphSpacing: Float = 8f,
     // 连续阅读的章末导航独立于工具栏按钮。
     val showScrollPageButtons: Boolean = true,
     // 连续滚动与行带分页的章末上拉，独立于章末按钮。
     val pullToNextChapter: Boolean = true,
+    val continuousChapters: Boolean = false,
     // 章节进度条独立于翻页按钮。
     val showProgressBar: Boolean = true,
     // 两种阅读模式共用的常驻底栏，独立于展开工具栏时的进度滑条。
@@ -119,6 +126,7 @@ import kotlinx.serialization.Serializable
     // 字体文件仅保存在本机；切换系统字体时保留已导入字体，便于切回。
     val fontFamily: String = "system",
     val customFont: ReaderCustomFont? = null,
+    val languageFonts: LanguageFonts? = null,
     val horizontalMargin: Float = 24f, val verticalMargin: Float = 0f,
     val showWideToc: Boolean = true,
     val orientation: String = "system",
@@ -132,6 +140,7 @@ import kotlinx.serialization.Serializable
     val showEpubRuby: Boolean = true,
     val epubFootnotePopup: Boolean = true,
     val showEpubStyles: Boolean = true,
+    val showReferenceMarks: Boolean = true,
     // 保留旧开关，缺失格数的历史设置仍为两格；0 表示不缩进。
     val indentSize: Int = 2,
     // 行带分页默认保留底部局部行，与连续滚动保持一致；关闭后静止时隐藏底部不完整行。
@@ -162,6 +171,11 @@ import kotlinx.serialization.Serializable
         val THEMES = listOf("system", "paper", "light", "dark", "monochrome", "custom")
         val ORIENTATIONS = listOf("system", "portrait", "landscape")
         val INDENT_SIZE_RANGE = 0..20
+        val SPEECH_RATE_RANGE = .25f..4f
+        val SPEECH_RATE_OPTIONS = listOf(SPEECH_RATE_RANGE.start, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f,
+            2.5f, 3f, 3.5f, SPEECH_RATE_RANGE.endInclusive)
+        fun resolveSpeechRate(rate: Float) = if(rate.isFinite()) rate.coerceIn(SPEECH_RATE_RANGE) else 1f
+        fun speechRateLabel(rate: Float) = "%.2f".format(Locale.ROOT, rate).trimEnd('0').trimEnd('.') + "×"
         val SPEECH_TIMER_OPTIONS = listOf(0, 15, 30, 60)
         val PAGINATION_MODES = listOf("scroll", "auto", "row")
         val PAGINATION_LABELS = listOf("连续滚动", "横向分页", "行带分页")
@@ -174,6 +188,7 @@ import kotlinx.serialization.Serializable
     val resolvedIndentSize get() = if(indent) indentSize.coerceIn(INDENT_SIZE_RANGE) else 0
     val indentText get() = "　".repeat(resolvedIndentSize)
     val validIndentSize get() = indentSize in INDENT_SIZE_RANGE
+    val resolvedSpeechRate get() = resolveSpeechRate(speechRate)
     // 0 是明确的不限时选择；损坏的负数配置仍回退到默认定时。
     val resolvedSpeechMinutes get() = if(speechMinutes < 0) 30 else speechMinutes.coerceAtMost(MAX_SPEECH_MINUTES)
     val validSpeechTimer get() = speechMinutes in 0..MAX_SPEECH_MINUTES
@@ -191,7 +206,9 @@ import kotlinx.serialization.Serializable
     val visibleReadingStatusItems get() = if(showReadingStatusBar) resolvedReadingStatusItems.filter { it != "pages" || staticPagination } else emptyList()
     val visibleTopReadingStatusItems get() = if(showTopReadingStatusBar) resolvedTopReadingStatusItems.filter { it != "pages" || staticPagination } else emptyList()
     val activeTextReplacements get() = textReplacements.takeIf { textReplacementsEnabled && validTextReplacements }.orEmpty()
-    val resolvedToolbarTransparency get() = if(toolbarTransparency.isFinite()) toolbarTransparency.coerceIn(0f, 1f) else if(eInkMode) 0f else .25f
+    // 关闭单书偏好会同时删除两种模式，包括暂时停用的规则。继承的相同规则只计一次。
+    internal fun bookReplacementCount() = modeConfigurations().flatMap { it.textReplacements.entries }.distinct().size
+    val resolvedToolbarTransparency get() = if(toolbarTransparency.isFinite()) toolbarTransparency.coerceIn(0f, 1f) else 0f
     val validToolbarTransparency get() = toolbarTransparency in 0f..1f &&
         listOfNotNull(beforeEInk?.toolbarTransparency, eInkPreferences?.toolbarTransparency).all { it in 0f..1f }
     /** 导入校验同时覆盖休眠的模式，避免切换后才发现非法配置。 */
@@ -226,6 +243,7 @@ import kotlinx.serialization.Serializable
         mode = mode,
         engines = engines,
         parallel = parallel,
+        autoRefreshTranslations = autoRefreshTranslations,
         fontSize = fontSize,
         lineHeight = lineHeight,
         weight = weight,
@@ -254,6 +272,7 @@ import kotlinx.serialization.Serializable
         paragraphSpacing = paragraphSpacing,
         showScrollPageButtons = showScrollPageButtons,
         pullToNextChapter = pullToNextChapter,
+        continuousChapters = continuousChapters,
         showProgressBar = showProgressBar,
         showReadingStatusBar = showReadingStatusBar,
         speechContinueChapters = speechContinueChapters,
@@ -265,7 +284,7 @@ import kotlinx.serialization.Serializable
         tapZoneMap = tapZoneMap,
         customColors = customColors,
         fontFamily = fontFamily,
-        customFont = customFont,
+        customFont = customFont, languageFonts = languageFonts,
         horizontalMargin = horizontalMargin,
         verticalMargin = verticalMargin,
         showWideToc = showWideToc,
@@ -280,6 +299,7 @@ import kotlinx.serialization.Serializable
         showEpubRuby = showEpubRuby,
         epubFootnotePopup = epubFootnotePopup,
         showEpubStyles = showEpubStyles,
+        showReferenceMarks = showReferenceMarks,
         rowShowPartialLines = rowShowPartialLines,
         letterSpacing = letterSpacing, nightReading = nightReading, nightPreset = nightPreset,
         brightnessPreferences = brightnessPreferences, nightBrightness = nightBrightness,
@@ -291,6 +311,7 @@ import kotlinx.serialization.Serializable
         mode = state.mode ?: mode,
         engines = state.engines ?: engines,
         parallel = state.parallel ?: parallel,
+        autoRefreshTranslations = state.autoRefreshTranslations ?: autoRefreshTranslations,
         fontSize = state.fontSize ?: fontSize,
         typographyDp = state.typographyDp ?: typographyDp.takeIf { state.fontSize == null },
         lineHeight = state.lineHeight ?: lineHeight,
@@ -320,6 +341,7 @@ import kotlinx.serialization.Serializable
         paragraphSpacing = state.paragraphSpacing ?: paragraphSpacing,
         showScrollPageButtons = state.showScrollPageButtons ?: showScrollPageButtons,
         pullToNextChapter = state.pullToNextChapter ?: pullToNextChapter,
+        continuousChapters = state.continuousChapters ?: continuousChapters,
         showProgressBar = state.showProgressBar ?: showProgressBar,
         showReadingStatusBar = state.showReadingStatusBar ?: showReadingStatusBar,
         speechContinueChapters = state.speechContinueChapters ?: speechContinueChapters,
@@ -331,6 +353,7 @@ import kotlinx.serialization.Serializable
         tapZoneMap = state.tapZoneMap ?: tapZoneMap,
         customColors = state.customColors ?: customColors,
         fontFamily = state.fontFamily ?: fontFamily,
+        languageFonts = if(state.fontFamily != null || state.languageFonts != null) state.languageFonts else languageFonts,
         customFont = if(state.fontFamily != null) state.customFont else customFont,
         horizontalMargin = state.horizontalMargin ?: horizontalMargin,
         verticalMargin = state.verticalMargin ?: verticalMargin,
@@ -346,6 +369,7 @@ import kotlinx.serialization.Serializable
         showEpubRuby = state.showEpubRuby ?: showEpubRuby,
         epubFootnotePopup = state.epubFootnotePopup ?: epubFootnotePopup,
         showEpubStyles = state.showEpubStyles ?: showEpubStyles,
+        showReferenceMarks = state.showReferenceMarks ?: showReferenceMarks,
         rowShowPartialLines = state.rowShowPartialLines ?: rowShowPartialLines,
         letterSpacing = state.letterSpacing ?: letterSpacing,
         nightReading = state.nightReading ?: nightReading,
@@ -370,7 +394,7 @@ import kotlinx.serialization.Serializable
                 toolbarTransparency = target.toolbarTransparency ?: 0f)
         } else {
             // 旧版没有记录切换前模式，回退到原来的滚动阅读默认设置。
-            val target = beforeEInk ?: ReaderPagingState(showPageButtons = paged, toolbarTransparency = .25f)
+            val target = beforeEInk ?: ReaderPagingState(showPageButtons = paged, toolbarTransparency = 0f)
             withPagingState(target).copy(eInkMode = false, beforeEInk = null, eInkPreferences = pagingState(),
                 toolbarTransparency = target.toolbarTransparency ?: resolvedToolbarTransparency)
         }

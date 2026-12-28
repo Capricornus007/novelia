@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -216,12 +217,17 @@ import cc.novelia.app.ui.i18n.Text
     CommentButton((!locked || editing != null) && !composerExpanded, { composerExpanded = true },
         Modifier.align(Alignment.BottomEnd).padding(16.dp))
     }
-    deleting?.let { comment -> ConfirmDialog("删除评论？", "确定删除这条评论吗？", { deleting = null }, confirmLabel = "删除评论") {
-        c.action {
-            require(comment.canModify(session.profile.value, window.submitSeconds)) { "评论删除时限已过" }
-            discussion.delete(comment.id); deleting = null; version++
+    deleting?.let { comment ->
+        val excerpt = comment.content.trim().replace(Regex("\\s+"), " ")
+        val summary = if(comment.status != 0 || excerpt.isBlank()) "评论 #${comment.id}"
+            else excerpt.take(64).dropLastWhile(Char::isHighSurrogate) + if(excerpt.length > 64) "…" else ""
+        ConfirmDialog("删除评论？", "${comment.authorUsername} · $summary", { deleting = null }, confirmLabel = "删除评论") {
+            c.action {
+                require(comment.canModify(session.profile.value, window.submitSeconds)) { "评论删除时限已过" }
+                discussion.delete(comment.id); deleting = null; version++
+            }
         }
-    } }
+    }
 }
 
 @Composable internal fun ForumCommentRow(comment: ForumComment, profile: Profile?, locked: Boolean,

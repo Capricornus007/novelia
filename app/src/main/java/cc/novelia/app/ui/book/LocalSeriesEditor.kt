@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.book
 
+import cc.novelia.app.data.model.displayLanguage
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -13,6 +14,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -176,6 +178,7 @@ internal fun NavGraphBuilder.localSeriesEditorDestination(c: AppController) {
                     if(browsing) {
                         item("volume-search") {
                             AppTextField(query, { query = it }, label = { Text("搜索已导入的书籍") },
+                                trailingIcon = searchClearIcon(query, { query = "" }, enabled = !saving),
                                 leadingIcon = { Icon(Icons.Outlined.Search, null) }, enabled = !saving, singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("local-series-volume-search"))
                         }
@@ -326,7 +329,7 @@ internal fun NavGraphBuilder.localSeriesEditorDestination(c: AppController) {
 @Composable private fun LocalSeriesVolumeItem(book: BookCard, subtitle: String?, modifier: Modifier, trailing: @Composable () -> Unit) {
     ProfileDetailCard {
         AppListItem(
-            headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            headlineContent = { Text(book.title, language = book.displayLanguage, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             modifier = modifier,
             supportingContent = subtitle?.let { value -> { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
             leadingContent = { BookCover(book, Modifier.width(38.dp).height(54.dp), showFallbackTitle = false) },

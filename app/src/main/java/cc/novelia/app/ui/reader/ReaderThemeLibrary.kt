@@ -4,10 +4,10 @@ package cc.novelia.app.ui.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,7 +62,7 @@ import cc.novelia.app.ui.i18n.Icon
 
     if (browsing) AppAlertDialog(onDismissRequest = { browsing = false }, title = { Text("已存阅读主题") },
         text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+            AppLazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp), fillHeight = false) {
                 items(themes.entries.toList(), key = { it.key }) { (name, palette) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(onClick = { onApply(palette); browsing = false }, modifier = Modifier.weight(1f),

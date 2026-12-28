@@ -2,7 +2,13 @@ package cc.novelia.app.ui.shelf
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,6 +22,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.ui.book.BookScreen
 import cc.novelia.app.ui.components.base.EmptyState
+import cc.novelia.app.ui.components.book.BookDetailPane
+import cc.novelia.app.ui.components.book.BookListPane
+import cc.novelia.app.ui.components.book.LocalBookTransitionScope
+import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.navigation.SELECT_SHELF_BOOK
 import cc.novelia.app.ui.navigation.SHOW_SHELF_LIST
@@ -73,7 +83,7 @@ import kotlinx.coroutines.flow.map
 /**
  * 尺寸变化时通过 movableContentOf 移动现有面板，保留仍在使用的输入和滚动状态。
  * 隐藏面板由 SaveableStateHolder 按书目键保存可恢复状态；两个机制负责不同生命周期。
- * 840 dp 起显示书架与详情双栏，更窄时显示当前选中的一栏，选择本身由导航页面持有。
+ * 按扣除导航后的可用宽度分栏。窄窗口仅显示当前选中的一栏，选择由导航页面持有。
  */
 @Composable internal fun AdaptiveLibraryLayout(
     selectedKey: String?,
@@ -94,8 +104,9 @@ import kotlinx.coroutines.flow.map
     }
     BackHandler(enabled = selectedKey != null, onBack = onBack)
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val expanded = maxWidth >= 840.dp
         val shelfWidth = (maxWidth * .42f).coerceIn(360.dp, 460.dp)
+        val detailMin = 400.dp + 80.dp * ((LocalDensity.current.fontScale - 1f) * 2f).coerceIn(0f, 1f)
+        val expanded = maxWidth >= 840.dp || (maxHeight >= 480.dp && maxWidth - shelfWidth - 1.dp >= detailMin)
         SideEffect { onCompactDetailChanged(!expanded && selectedKey != null) }
         if(expanded) {
             Row(Modifier.fillMaxSize().testTag("library-dual-pane")) {
@@ -106,12 +117,23 @@ import kotlinx.coroutines.flow.map
                 Box(Modifier.weight(1f).fillMaxHeight().testTag("library-detail-pane")) {
                     if(selectedKey != null) detailPane(selectedKey)
                     else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        EmptyState("选择一本书", "点击左侧书籍，在这里查看详情与目录。")
+                        EmptyState("选择一本书")
                     }
                 }
             }
         } else Box(Modifier.fillMaxSize().testTag(if(selectedKey == null) "library-shelf-only" else "library-detail-only")) {
-            if(selectedKey == null) shelfPane(false) else detailPane(selectedKey)
+            if(LocalBookTransitionScope.current == null) {
+                if(selectedKey == null) shelfPane(false) else detailPane(selectedKey)
+            } else AnimatedContent(
+                selectedKey, Modifier.fillMaxSize(), contentKey = { it == null },
+                transitionSpec = {
+                    (fadeIn(tween(AppMotion.Standard, delayMillis = 100)) togetherWith
+                        fadeOut(tween(AppMotion.Quick))).using(null)
+                }, label = "shelf-book",
+            ) { bookKey ->
+                if(bookKey == null) BookListPane("shelf") { shelfPane(false) }
+                else BookDetailPane(bookKey) { detailPane(bookKey) }
+            }
         }
     }
 }

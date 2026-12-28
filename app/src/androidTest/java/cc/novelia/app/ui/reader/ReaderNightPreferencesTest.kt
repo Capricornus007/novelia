@@ -56,10 +56,12 @@ class ReaderNightPreferencesTest {
             builtin = reader.resetNightPreset().inDp(LocalDensity.current).nightPreset
             Surface(Modifier.fillMaxSize().safeDrawingPadding()) { ReaderPreferences(reader) { reader = it } }
         } }
-        compose.onNodeWithText("夜间阅读").assertIsDisplayed()
+        compose.onNodeWithText("界面").performClick()
+        compose.onNodeWithText("屏幕亮度").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("自动").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("adaptive", reader.normalBrightness.mode) }
         val beforeEditing = reader
+        compose.onNodeWithText("常用").performClick()
         compose.onNodeWithTag("reader-edit-night-preset").performScrollTo().performClick()
         compose.onNodeWithTag("reader-night-editor-save").assertIsNotEnabled()
         compose.onNodeWithTag("reader-reset-night-preset").performClick()
@@ -100,7 +102,7 @@ class ReaderNightPreferencesTest {
                 } } }
             }
         }
-        compose.onNodeWithTag("reader-edit-night-preset").assertIsDisplayed()
+        compose.onNodeWithTag("reader-edit-night-preset").performScrollTo().assertIsDisplayed()
         saveTestScreenshot("night-settings-common-dark.png")
         compose.onNodeWithTag("reader-edit-night-preset").performClick()
         compose.onNodeWithTag("reader-night-editor-save").assertIsDisplayed()
@@ -120,9 +122,10 @@ class ReaderNightPreferencesTest {
         saveTestScreenshot("night-settings-editor-type-large-top.png")
         compose.onNodeWithText("沿用普通字体").performScrollTo().performClick()
         compose.onNodeWithTag("reader-font-settings").performScrollTo().performClick()
-        compose.onNodeWithText("预设预览").assertIsDisplayed()
+        compose.onNodeWithText("夜间预设").assertIsDisplayed()
+        compose.onNodeWithTag("font-appearance").performScrollTo().performClick()
+        compose.onNodeWithText("粗体").performClick()
         compose.onNodeWithText("完成").performClick()
-        compose.onNodeWithText("加粗文字").performScrollTo().performClick()
         compose.onNodeWithTag("reader-night-editor-save").assertIsEnabled()
         saveTestScreenshot("night-settings-editor-type-large.png")
         compose.onNodeWithTag("reader-night-editor-cancel").performClick()

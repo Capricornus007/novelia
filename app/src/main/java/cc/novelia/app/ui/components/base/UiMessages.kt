@@ -1,6 +1,7 @@
 package cc.novelia.app.ui.components.base
 
 import cc.novelia.app.data.network.ApiException
+import cc.novelia.app.data.auth.SessionStorageException
 import cc.novelia.app.data.network.EchIOException
 import cc.novelia.app.files.downloads.DownloadStorageException
 import cc.novelia.app.ui.markdown.format
@@ -9,6 +10,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 fun Throwable?.friendlyMessage(): String = when(this) {
+    is SessionStorageException -> message
     is ApiException -> message
     is DownloadStorageException -> message
     is EchIOException -> message ?: "ECH 连接失败，请运行连接诊断"

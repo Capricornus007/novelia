@@ -26,7 +26,7 @@ import cc.novelia.app.data.library.readingStatusToken
 import cc.novelia.app.data.library.withReadingActivity
 import cc.novelia.app.data.model.Chapter
 import cc.novelia.app.data.model.ReaderSettings
-import cc.novelia.app.data.model.toReaderChapter
+import cc.novelia.app.data.model.readingChapter
 import cc.novelia.app.data.storage.appJson
 import cc.novelia.app.ui.i18n.localizedText
 import java.io.File
@@ -97,7 +97,7 @@ class ReadAloudService : Service() {
             "previous" -> step(-1)
             "next" -> step(1)
             "rate" -> {
-                rate = intent.getFloatExtra("rate", rate).coerceIn(.5f, 2f)
+                rate = ReaderSettings.resolveSpeechRate(intent.getFloatExtra("rate", rate))
                 engine?.setSpeechRate(rate)
             }
             "timer" -> {
@@ -115,7 +115,11 @@ class ReadAloudService : Service() {
             "start" -> {
                 loadJob?.cancel(); continuation = null; binding = null; currentUtterance = null; engine?.stop(); paragraphs = emptyList(); segments = emptyList(); playback.value = null; loading = true
                 ensureSpeechEngine()
-                index = 0; title = intent.getStringExtra("title") ?: "小说朗读"; rate = intent.getFloatExtra("rate", 1f); language = if(intent.getBooleanExtra("japanese", false)) Locale.JAPAN else Locale.SIMPLIFIED_CHINESE; paused = false
+                index = 0
+                title = intent.getStringExtra("title") ?: "小说朗读"
+                rate = ReaderSettings.resolveSpeechRate(intent.getFloatExtra("rate", 1f))
+                language = if(intent.getBooleanExtra("japanese", false)) Locale.JAPAN else Locale.SIMPLIFIED_CHINESE
+                paused = false
                 // 按 Android 要求立即进入前台服务，再把全部 IO 放到主线程之外。
                 startForeground(100, notification())
                 setSleepTimer(intent.getIntExtra("minutes", 30))
@@ -194,11 +198,13 @@ class ReadAloudService : Service() {
         val token = readingStatusToken ?: return
         val key = bookKey ?: return
         val id = chapterId ?: return
-        val chapterIndex = statusChapterIds.indexOf(id).takeIf { it >= 0 } ?: return
+        val ref = BookRef.fromKey(key)
+        val chapterIndex = (if (ref.isLocal) statusChapterIds.lastIndexOf(id) else statusChapterIds.indexOf(id))
+            .takeIf { it >= 0 } ?: return
         val app = application as NoveliaApplication
         if(binding?.let { it != app.session.capture() } == true) return
         val point = Position(id, chapterIndex = chapterIndex, chapterCount = statusChapterIds.size, paragraphCount = paragraphs.size)
-        app.store.update { it.withReadingActivity(BookRef.fromKey(key), token, point,
+        app.store.update { it.withReadingActivity(ref, token, point,
             atChapterEnd = index == paragraphs.lastIndex, completeCatalog = true) }
     }
     private suspend fun loadChapter(ref: BookRef, id: String, binding: SessionBinding, allowNetwork: Boolean): Chapter {
@@ -207,11 +213,8 @@ class ReadAloudService : Service() {
         if(!ref.isLocal) app.session.ensureCurrent(binding)
         val loaded = resolveSpeechChapter(ref, id, allowNetwork, local = { chapterId ->
             val document = app.store.documentIndex(ref.id)
-            val chapterIndex = document.chapters.indexOfFirst { it.id == chapterId }
-            check(chapterIndex >= 0) { "下一章已不存在，请从目录重新开始朗读" }
-            val chapter = app.store.documentChapter(ref.id, chapterId)
-            chapter.toReaderChapter(document.name, document.chapters.getOrNull(chapterIndex - 1)?.id,
-                document.chapters.getOrNull(chapterIndex + 1)?.id)
+            val job = currentCoroutineContext()
+            document.readingChapter(chapterId) { job.ensureActive(); app.store.documentChapter(ref.id, it) }
         }, cached = { app.store.cachedChapter(ref, it) }, network = {
             app.store.chapterRequests.load(app.api, app.session, binding, app.store.chapterGeneration(ref), ref, it)
         })
@@ -311,7 +314,11 @@ class ReadAloudService : Service() {
                     val queue = segments.map { it.text }
                     if(queue.isEmpty() && !(settings.speechContinueChapters && ref != null && nextId != null)) false
                     else {
-                        val request = SpeechRequest(queue, settings, ref, chapterId, nextId, binding, segments, statusChapterIds)
+                        val ids = if (ref?.isLocal == true && statusChapterIds.isNotEmpty()) {
+                            val owners = appContext.store.documentIndex(ref.id).epubContinuations
+                            statusChapterIds.map { owners[it] ?: it }
+                        } else statusChapterIds
+                        val request = SpeechRequest(queue, settings, ref, chapterId, nextId, binding, segments, ids)
                         file.writeText(appJson.encodeToString(request), Charsets.UTF_8)
                         true
                     }

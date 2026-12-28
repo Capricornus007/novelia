@@ -1,143 +1,128 @@
 package cc.novelia.app.ui.reader
 
-import cc.novelia.app.ui.theme.DefaultShapes
-import cc.novelia.app.ui.theme.appPanelShape
-import android.graphics.Typeface
 import android.content.Context
-import cc.novelia.app.ui.components.documents.DocumentPickerFallback
-import cc.novelia.app.ui.components.documents.DocumentPickerTypes
-import cc.novelia.app.ui.components.documents.rememberOpenMultipleDocumentsPicker
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
-import cc.novelia.app.data.model.*
 import cc.novelia.app.NoveliaApplication
+import cc.novelia.app.data.model.*
 import cc.novelia.app.reader.ReaderFontStore
-import cc.novelia.app.ui.components.base.AppTextButton
-import cc.novelia.app.ui.components.base.AppButton
-import cc.novelia.app.ui.components.base.AppOutlinedButton
-import cc.novelia.app.ui.components.base.AppDialog
-import cc.novelia.app.ui.components.base.AppScrollColumn
-import cc.novelia.app.ui.components.base.AppIconButton
-import cc.novelia.app.ui.components.base.AppAlertDialog
+import cc.novelia.app.ui.account.ProfileMenuRow
+import cc.novelia.app.ui.components.base.preferenceClick
+import cc.novelia.app.ui.components.base.*
+import cc.novelia.app.ui.components.base.AppText as Text
+import cc.novelia.app.ui.components.documents.DocumentPickerTypes
+import cc.novelia.app.ui.components.documents.rememberOpenMultipleDocumentsPicker
+import cc.novelia.app.ui.feedback.StickerSnackbarHost
+import cc.novelia.app.ui.theme.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 
-internal const val READER_FONT_SAMPLE_ZH = "中文字体排版示例"
-internal const val READER_FONT_SAMPLE_LATIN = "Aa Bb 0123456789"
-
-internal data class ReaderFontFace(val typeface: Typeface, val available: Boolean = true, val loading: Boolean = false) {
-    val family = FontFamily(typeface)
-}
-
-@Composable internal fun rememberReaderFont(settings: ReaderSettings, context: Context = LocalContext.current.applicationContext): ReaderFontFace {
-    val revision by ReaderFontStore.revision.collectAsState()
-    // 每种选择独立持有加载状态，切换后不会短暂使用上一种字体。
-    return key(context, settings.resolvedFontFamily, settings.customFont, revision) {
-        val initial = remember { ReaderFontStore.cached(context, settings)?.let { ReaderFontFace(it) } ?: ReaderFontFace(Typeface.DEFAULT, loading = true) }
-        val font by produceState(initial, context) {
-            if(initial.loading) {
-                val loaded = withContext(Dispatchers.IO) { ReaderFontStore.load(context, settings) }
-                value = ReaderFontFace(loaded ?: Typeface.DEFAULT, available = loaded != null)
-            }
-        }
-        font
+@Composable internal fun rememberReaderFont(settings: ReaderSettings): LanguageFontFaces {
+    val faces = rememberLanguageFaces(settings.readingFonts, LocalInterfaceFaces.current)
+    // 单语显示由读者指定中日文字形。对照模式按各段的来源及语言标记排版。
+    return when (settings.mode) {
+        "zh" -> faces.copy(cjkDisplayLanguage = FontLanguage.Chinese)
+        "jp" -> faces.copy(cjkDisplayLanguage = FontLanguage.Japanese)
+        else -> faces
     }
 }
 
 @Composable internal fun ReaderFontPreference(settings: ReaderSettings, defaults: ReaderSettings?, onChange: (ReaderSettings) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    Surface(onClick = { open = true }, shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainerHigh, border = BorderStroke(1.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).testTag("reader-font-settings")) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer, shape = MaterialTheme.shapes.small) {
-                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                    Text("Aa", fontFamily = FontFamily.Serif, fontSize = 22.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("阅读字体", style = MaterialTheme.typography.titleSmall)
-                Text(settings.fontLabel, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.Outlined.ChevronRight, null, tint = colors.onSurfaceVariant)
+    val summary = settings.readingFonts.summary("跟随界面")
+    Row(Modifier.fillMaxWidth().testTag("reader-font-settings").semantics { role = Role.Button }.motionClickable(onClick = preferenceClick { open = true })
+        .heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("阅读字体", style = MaterialTheme.typography.bodyLarge)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if(open) ReaderFontDialog(settings, defaults, onDismiss = { open = false }, onChange = onChange)
+    if (open) ReaderFontDialog(settings, defaults, { open = false }, onChange)
+}
+
+@Composable internal fun InterfaceFontPreference(fonts: LanguageFonts, onChange: (LanguageFonts) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    ProfileMenuRow("界面字体", { InterfaceFontSummary(fonts) }, Icons.Outlined.TextFields, { open = true },
+        modifier = Modifier.testTag("interface-font-settings"))
+    if (open) FontDialog("界面字体", fonts, null, false, { open = false }, onChange, null)
 }
 
 @Composable internal fun ReaderFontDialog(settings: ReaderSettings, defaults: ReaderSettings?, onDismiss: () -> Unit,
     onChange: (ReaderSettings) -> Unit) {
+    FontDialog("阅读字体", settings.readingFonts, defaults?.readingFonts, true, onDismiss,
+        { onChange(settings.withFonts(it)) },
+        defaults?.let { { onChange(settings.copy(fontFamily = it.fontFamily, customFont = it.customFont,
+            languageFonts = it.languageFonts, weight = it.weight)) } })
+}
+
+@Composable private fun FontDialog(title: String, fonts: LanguageFonts, defaults: LanguageFonts?, reader: Boolean,
+    onDismiss: () -> Unit, onChange: (LanguageFonts) -> Unit, onReset: (() -> Unit)?) {
+    var language by rememberSaveable { mutableStateOf(FontLanguage.Chinese) }
     val context = LocalContext.current.applicationContext
-    val colors = MaterialTheme.colorScheme
-    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * .9f
     AppDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.Center) {
-            // 字体库和预览异步更新时保持窗口高度，避免入场后重新居中造成跳动。
-            Surface(Modifier.widthIn(max = 480.dp).fillMaxWidth().height(maxHeight).testTag("reader-font-dialog"),
-                shape = appPanelShape(), color = colors.surfaceContainer) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
+            // 字体库异步载入时保持窗口稳定，小屏优先为可滚动的选项留出空间。
+            Surface(Modifier.widthIn(max = 480.dp).fillMaxWidth().height(minOf(maxHeight, 640.dp)).testTag("reader-font-dialog"),
+                shape = appPanelShape(), color = MaterialTheme.colorScheme.surface, border = monochromeBorder()) {
                 Column {
-                    Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("阅读字体", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        Text(if(LocalReaderPresetDraft.current) "预设预览" else "即时生效", style = MaterialTheme.typography.labelMedium, color = colors.primary)
-                    }
-                    AppScrollColumn(Modifier.weight(1f), contentModifier = Modifier.padding(horizontal = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        ReaderFontOptions(context, settings, defaults, onChange)
-                        Spacer(Modifier.height(2.dp))
-                    }
-                    HorizontalDivider(color = colors.outlineVariant)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if(defaults != null && (settings.fontFamily != defaults.fontFamily || settings.customFont != defaults.customFont)) {
-                            AppTextButton(onClick = { onChange(settings.copy(fontFamily = defaults.fontFamily, customFont = defaults.customFont)) },
-                                modifier = Modifier.localizedSemantics { l -> contentDescription = l("恢复默认阅读字体") }) { Text("恢复默认") }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 24.dp, end = 12.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                            if (LocalReaderPresetDraft.current) Text("夜间预设", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary)
                         }
-                        AppButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("完成") }
+                        if (onReset != null && fonts != defaults) AppTextButton(onClick = onReset,
+                            modifier = Modifier.semantics { contentDescription = "恢复默认阅读字体" }) { Text("全部恢复默认") }
                     }
+                    ReaderFontOptions(context, fonts, defaults, reader, language, { language = it }, onChange, onDismiss)
                 }
             }
         }
     }
 }
 
-@Composable private fun ReaderFontOptions(context: Context, settings: ReaderSettings, defaults: ReaderSettings?, onChange: (ReaderSettings) -> Unit) {
+// 字体面板使用独立窗口，提示浮在滚动区内，避免挡住底部的导入和完成按钮。
+@Composable private fun ColumnScope.FontOptionList(snackbar: SnackbarHostState, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.weight(1f)) {
+        AppScrollColumn(Modifier.fillMaxSize(), contentModifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            content = content)
+        Box(Modifier.align(Alignment.BottomCenter)) { StickerSnackbarHost(snackbar) }
+    }
+}
+
+@Composable private fun ColumnScope.ReaderFontOptions(context: Context, fonts: LanguageFonts, defaults: LanguageFonts?,
+    reader: Boolean, language: FontLanguage, select: (FontLanguage) -> Unit, onChange: (LanguageFonts) -> Unit,
+    onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val current by rememberUpdatedState(settings)
+    val choice = fonts[language]
+    val default = defaults?.get(language)
+    val appearance = fonts.styles?.get(language)
+    val defaultAppearance = defaults?.styles?.get(language)
+    val current by rememberUpdatedState(fonts)
     val change by rememberUpdatedState(onChange)
     var importing by remember { mutableStateOf(false) }
     var importProgress by remember { mutableStateOf("") }
@@ -148,20 +133,26 @@ internal data class ReaderFontFace(val typeface: Typeface, val available: Boolea
     var deleting by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     val revision by ReaderFontStore.revision.collectAsState()
-    LaunchedEffect(context, revision, settings.customFont, defaults?.customFont) {
+    LaunchedEffect(context, revision) {
         try {
             val state = (context as? NoveliaApplication)?.store?.state?.value
-            val known = listOfNotNull(settings.customFont, defaults?.customFont) +
-                (listOfNotNull(state?.reader) + state?.bookSettings?.values.orEmpty()).flatMap { reader ->
-                    reader.modeConfigurations().flatMap { listOfNotNull(it.customFont, it.nightPreset.customFont) }
+            fun LanguageFonts.customFiles() = FontLanguage.entries.mapNotNull { this[it]?.custom }
+            val known = fonts.customFiles() + defaults?.customFiles().orEmpty() + state?.interfaceFonts?.customFiles().orEmpty() +
+                (listOfNotNull(state?.reader) + state?.bookSettings?.values.orEmpty()).flatMap { saved ->
+                    saved.modeConfigurations().flatMap { it.readingFonts.customFiles() + it.nightPreset.languageFonts?.customFiles().orEmpty() +
+                        listOfNotNull(it.customFont, it.nightPreset.customFont) }
                 }
             importedFonts = ReaderFontStore.library(context, known)
         } catch(error: CancellationException) { throw error }
         catch(_: Exception) { feedback = "字体列表读取失败，请重新打开面板" }
         finally { loadingLibrary = false }
     }
-    val font = rememberReaderFont(settings, context)
-    val picker = rememberOpenMultipleDocumentsPicker(DocumentPickerTypes.Fonts) { uris ->
+    val displayedFonts = if (reader) fonts else fonts.withInterfaceDefaults()
+    val faces = rememberLanguageFaces(displayedFonts, if (reader) LocalInterfaceFaces.current else null, context)
+    val font = faces[language]
+    val enabled = !importing && !deleting
+    val snackbar = remember { SnackbarHostState() }
+    val picker = rememberOpenMultipleDocumentsPicker(DocumentPickerTypes.Fonts, snackbar, fallbackEnabled = enabled) { uris ->
         if(uris.isNotEmpty()) scope.launch {
             importing = true
             feedback = null
@@ -172,7 +163,7 @@ internal data class ReaderFontFace(val typeface: Typeface, val available: Boolea
                     importProgress = "${index + 1}/${uris.size}"
                     try {
                         val imported = ReaderFontStore.importFont(context, uri)
-                        change(current.copy(fontFamily = "custom", customFont = imported))
+                        change(current.with(language, FontChoice("custom", imported)))
                         succeeded++
                     } catch(e: CancellationException) { throw e }
                     catch(e: Exception) { failures += e.message ?: "字体导入失败，请重试" }
@@ -184,80 +175,66 @@ internal data class ReaderFontFace(val typeface: Typeface, val available: Boolea
         }
     }
     val colors = MaterialTheme.colorScheme
-    Surface(color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().testTag("reader-font-preview-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("字形预览", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                Text(settings.fontLabel, Modifier.weight(1f).testTag("reader-font-name"), style = MaterialTheme.typography.labelMedium,
-                    color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val library = (importedFonts + listOfNotNull(choice?.custom?.takeIf { it.valid })).distinctBy { it.id }
+    fun choose(value: FontChoice?) { feedback = null; onChange(fonts.with(language, value)) }
+
+    FontLanguageTabs(language, enabled, select)
+    key(language) {
+        FontOptionList(snackbar) {
+            val label = displayedFonts[language]?.label ?: if (reader) "跟随界面 · ${LocalInterfaceFonts.current[language]?.label ?: "系统默认"}" else "系统默认"
+            FontSpecimen(language, font, label)
+            if (!font.available) Text("字体在本机不可用，暂用系统字体。请重新导入。", style = MaterialTheme.typography.bodySmall,
+                color = colors.error, modifier = Modifier.padding(top = 8.dp))
+            val styles = if (reader) listOf(null) + FontAppearance.entries else FontAppearance.entries
+            PanelChoiceRow("字形", styles.map { it?.label ?: "跟随界面" },
+                styles.indexOf(if (reader) appearance else font.appearance),
+                modifier = Modifier.testTag("font-appearance"), enabled = enabled) { index ->
+                feedback = null
+                onChange(fonts.withStyle(language, styles[index]))
             }
-            Text(READER_FONT_SAMPLE_ZH, Modifier.testTag("reader-font-preview"),
-                fontFamily = font.family, fontSize = 20.sp, lineHeight = 30.sp,
-                fontWeight = if(settings.weight) FontWeight.Bold else FontWeight.Normal, color = colors.onSurface)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(READER_FONT_SAMPLE_LATIN, fontFamily = font.family, fontSize = 13.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant)
-                Text("日本語の文字サンプル", fontFamily = font.family, fontSize = 13.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant)
-            }
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("内置字体", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-        Surface(shape = MaterialTheme.shapes.medium, border = BorderStroke(1.dp, colors.outlineVariant), color = colors.surface) {
-            Column(Modifier.selectableGroup()) {
-                READER_FONT_FAMILIES.dropLast(1).forEachIndexed { index, family ->
-                    ReaderFontOption(READER_FONT_LABELS[index], family, settings.resolvedFontFamily == family,
-                        defaults?.resolvedFontFamily == family, ReaderFontStore.cached(context, ReaderSettings(fontFamily = family))?.let { FontFamily(it) } ?: FontFamily.Default) {
-                        feedback = null
-                        onChange(settings.copy(fontFamily = family))
-                    }
-                    if(index < 3) HorizontalDivider(Modifier.padding(start = 64.dp), color = colors.outlineVariant.copy(alpha = .6f))
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                FontSectionTitle("内置字体", Modifier.weight(1f))
+                if (defaults != null && (choice != default || appearance != defaultAppearance)) AppTextButton(onClick = {
+                    feedback = null
+                    val restored = fonts.with(language, default)
+                    onChange(if (appearance == defaultAppearance) restored else restored.withStyle(language, defaultAppearance))
+                }, enabled = enabled) {
+                    Text("恢复本语言默认")
                 }
             }
+            FontFamilyOptions(context, language, reader, displayedFonts[language], default, enabled, ::choose)
+            if (loadingLibrary || library.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 16.dp), color = colors.outlineVariant)
+                FontSectionTitle("本机字体")
+            }
+            if (loadingLibrary) Text("正在读取已导入字体…", Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            for (imported in library) key(imported.id) {
+                val candidate = FontChoice("custom", imported)
+                ImportedFontRow(imported, language, rememberFontFace(candidate, context).withAppearance(font.appearance), choice?.family == "custom" && choice.custom?.id == imported.id,
+                    default?.family == "custom" && default.custom?.id == imported.id, enabled, { choose(candidate) },
+                    { deleteError = null; pendingDelete = imported })
+            }
+            Text("可多选 TTF、OTF、TTC 文件，每个最大 64 MB。", Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // 缺失的当前字体仍保留入口和提示，方便重新导入或移除引用。
-        val fonts = (importedFonts + listOfNotNull(settings.customFont?.takeIf { it.valid })).distinctBy { it.id }
-        if(fonts.isNotEmpty()) {
-            Text("已导入 · ${fonts.size}", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-            Surface(shape = MaterialTheme.shapes.medium, border = BorderStroke(1.dp, colors.outlineVariant)) {
-                Column(Modifier.selectableGroup()) {
-                    fonts.forEachIndexed { index, imported ->
-                        key(imported.id) {
-                            val preview = rememberReaderFont(ReaderSettings(fontFamily = "custom", customFont = imported), context)
-                            ReaderFontOption(imported.name, "custom-${imported.id}",
-                                settings.resolvedFontFamily == "custom" && settings.customFont?.id == imported.id,
-                                defaults?.resolvedFontFamily == "custom" && defaults.customFont?.id == imported.id,
-                                preview.family, preview = preview, onDelete = {
-                                    if(!importing && !deleting) { pendingDelete = imported; deleteError = null }
-                                }) {
-                                feedback = null
-                                onChange(settings.copy(fontFamily = "custom", customFont = imported))
-                            }
-                            if(index < fonts.lastIndex) HorizontalDivider(Modifier.padding(start = 14.dp), color = colors.outlineVariant.copy(alpha = .6f))
-                        }
-                    }
-                }
-            }
+    HorizontalDivider(color = colors.outlineVariant)
+    feedback?.let { Text(it, Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        AppTextButton(onClick = { picker.launch() }, enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("reader-font-import")) {
+            Icon(Icons.Outlined.FileUpload, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (importing) "正在导入 $importProgress" else "导入字体")
         }
-        if(loadingLibrary) Text("正在读取已导入字体…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        if(!font.available) Text("字体在本机不可用，暂用系统字体。请重新导入。", color = colors.error, style = MaterialTheme.typography.bodySmall)
-        AppOutlinedButton(onClick = { picker.launch() }, enabled = !importing && !deleting,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("reader-font-import"), shape = DefaultShapes.medium) {
-            Icon(Icons.Outlined.FileUpload, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if(importing) "正在导入 $importProgress…" else "导入字体文件")
-        }
-        DocumentPickerFallback(picker, enabled = !importing && !deleting)
-        Text("支持多选 · TTF / OTF / TTC · 单个最大 64 MB\n已导入字体保留在本机，可随时切换；不随备份或同步传输。",
-            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        AppButton(onClick = onDismiss) { Text("完成") }
     }
     pendingDelete?.let { removing ->
         AppAlertDialog(onDismissRequest = { if(!deleting) pendingDelete = null }, title = { Text("删除字体？") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("将从本机删除“${removing.name}”。使用此字体的书籍将暂用系统字体，可重新导入恢复。")
+                Text("将从本机删除“${removing.name}”。使用此字体的界面和书籍将暂用系统字体，可重新导入恢复。")
                 deleteError?.let { Text(it, color = colors.error) }
             } },
             confirmButton = { AppTextButton(enabled = !deleting, modifier = Modifier.testTag("reader-font-confirm-delete"), onClick = {
@@ -266,8 +243,7 @@ internal data class ReaderFontFace(val typeface: Typeface, val available: Boolea
                     deleteError = null
                     try {
                         ReaderFontStore.remove(context, removing)
-                        if(current.customFont?.id == removing.id) change(current.copy(
-                            fontFamily = if(current.resolvedFontFamily == "custom") "system" else current.fontFamily, customFont = null))
+                        if (current[language]?.custom?.id == removing.id) change(current.with(language, FontChoice()))
                         importedFonts = importedFonts.filterNot { it.id == removing.id }
                         pendingDelete = null
                         feedback = "字体已删除"
@@ -277,55 +253,5 @@ internal data class ReaderFontFace(val typeface: Typeface, val available: Boolea
                 }
             }) { Text(if(deleting) "正在删除…" else "删除", color = colors.error) } },
             dismissButton = { AppTextButton(enabled = !deleting, onClick = { pendingDelete = null }) { Text("取消") } })
-    }
-}
-
-@Composable private fun ReaderFontOption(label: String, family: String, isSelected: Boolean, isDefault: Boolean,
-    previewFamily: FontFamily, preview: ReaderFontFace? = null, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(color = if(isSelected) colors.primaryContainer.copy(alpha = .5f) else colors.surface) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = if(preview == null) Alignment.CenterVertically else Alignment.Top) {
-            Surface(onClick = onClick, color = Color.Transparent,
-                modifier = Modifier.weight(1f).testTag("reader-font-option-$family").semantics { selected = isSelected; role = Role.RadioButton }) {
-                if(preview != null) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if(isDefault) Text("默认", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                            Icon(if(isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null,
-                                Modifier.size(20.dp), tint = if(isSelected) colors.primary else colors.outline)
-                        }
-                        Box(Modifier.heightIn(min = 48.dp)) {
-                            when {
-                                preview.loading -> Text("正在加载字形…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                                !preview.available -> Text("字体不可用，请重新导入", style = MaterialTheme.typography.bodySmall, color = colors.error)
-                                else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    // 统一字号和字重，选中状态不改变样张字形。
-                                    Text(READER_FONT_SAMPLE_ZH, Modifier.testTag("reader-font-sample-$family"), fontFamily = preview.family,
-                                        fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Normal)
-                                    Text(READER_FONT_SAMPLE_LATIN, Modifier.testTag("reader-font-sample-latin-$family"), fontFamily = preview.family,
-                                        fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Row(Modifier.heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Aa", Modifier.width(36.dp), fontFamily = previewFamily, fontSize = 22.sp,
-                            color = if(isSelected) colors.primary else colors.onSurfaceVariant)
-                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if(isSelected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if(isDefault) Text("默认", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                        Icon(if(isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null,
-                            Modifier.size(20.dp), tint = if(isSelected) colors.primary else colors.outline)
-                    }
-                }
-            }
-            if(onDelete != null) AppIconButton(onClick = onDelete, modifier = Modifier.size(48.dp).testTag("reader-font-delete-$family")) {
-                Icon(Icons.Outlined.DeleteOutline, "删除字体：$label", tint = colors.onSurfaceVariant)
-            }
-        }
     }
 }

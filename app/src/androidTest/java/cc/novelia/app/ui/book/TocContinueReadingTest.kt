@@ -25,6 +25,8 @@ import cc.novelia.app.data.model.EpubNavigationEntry
 import cc.novelia.app.data.model.LocalChapter
 import cc.novelia.app.data.model.LocalDocument
 import cc.novelia.app.data.model.LocalReadingContent
+import cc.novelia.app.data.model.Position
+import cc.novelia.app.data.model.WebDetail
 import cc.novelia.app.data.storage.appJson
 import cc.novelia.app.data.model.ThemePreset
 import cc.novelia.app.data.model.TocItem
@@ -111,12 +113,17 @@ class TocContinueReadingTest {
             } }
             val marked = hasText("第一章") and hasText("含插图")
             compose.waitUntil(5_000) { compose.onAllNodes(marked).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(hasText("第二章") and hasText("可离线阅读")).assertIsDisplayed()
+            val cached = hasContentDescription("可离线阅读")
+            compose.onNode(hasText("第二章") and cached).assertIsDisplayed()
+            compose.onNode(marked and cached).assertIsDisplayed()
+            compose.onNodeWithText("可离线阅读", substring = true).assertDoesNotExist()
             compose.onAllNodesWithText("含插图").assertCountEquals(1)
             compose.onNode(marked).performClick()
             val activeMark = hasTestTag("reader-toc-chapter-1") and marked
             compose.waitUntil(5_000) { compose.onAllNodes(activeMark).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(activeMark).assertIsSelected()
+            compose.onNode(activeMark and cached).assertIsSelected().assertTextContains("正在阅读")
+            compose.onNode(hasTestTag("reader-toc-chapter-2") and cached).assertIsDisplayed()
+            compose.onNodeWithText("可离线阅读", substring = true).assertDoesNotExist()
             compose.onAllNodesWithText("含插图").assertCountEquals(1)
         } finally {
             app.store.clearChapterCache(ref)
@@ -204,19 +211,31 @@ class TocContinueReadingTest {
         assertTrue(last.bottom <= button.top)
     }
 
-    @Test fun anExplicitResumeActionUsesTheSameProgressChoiceAsTheSummary() {
+    @Test fun webDetailContinueCardCollapsesAndStillOffersBothProgressChoices() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as NoveliaApplication
         runBlocking { app.initialization.await() }
-        var choseProgress = false
-        var openedDirectly = false
-        compose.setContent { NoveliaTheme("light") { AppInteractionMode(false, true) {
-            val nav = rememberNavController()
-            val scope = rememberCoroutineScope()
-            val c = remember(nav, scope) { AppController(app, nav, scope, SnackbarHostState()) }
-            TocPanel(c, BookRef("local", "toc-continue-test"), listOf(TocItem(titleJp = "当前章", chapterId = "current")),
-                "current", onContinue = { choseProgress = true }) { openedDirectly = true }
-        } } }
-        compose.onNodeWithContentDescription("继续阅读").performClick()
-        compose.runOnIdle { assertTrue(choseProgress); assertFalse(openedDirectly) }
+        val ref = BookRef("syosetu", UUID.randomUUID().toString())
+        val detail = WebDetail(titleZh = "网络续读测试", lastReadChapterId = "12",
+            toc = List(50) { TocItem(titleJp = "目录章节 $it", chapterId = "$it") })
+        try {
+            app.store.update { it.copy(positions = it.positions + (ref.key to Position("7"))) }
+            compose.setContent { NoveliaTheme("light") { AppInteractionMode(false, true) {
+                val nav = rememberNavController()
+                val scope = rememberCoroutineScope()
+                val c = remember { AppController(app, nav, scope, SnackbarHostState()).also {
+                    it.uiResults.webDetails.put(it.detailKey("novel/${ref.key}"), detail)
+                } }
+                BookScreen(c, ref, startAtContents = true)
+            } } }
+            val card = compose.onNodeWithTag("toc-continue-reading")
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("toc-continue-reading").fetchSemanticsNodes().isNotEmpty() }
+            card.assertTextContains("继续").assertTextContains(detail.title).assertTextContains("目录章节 7")
+            compose.onNodeWithTag("book-toc-list").performScrollToIndex(49)
+            card.assertContentDescriptionEquals("继续 ${detail.title}，目录章节 7").performClick()
+            compose.onNodeWithText("本机进度").assertIsDisplayed()
+            compose.onNodeWithText("原站进度").assertIsDisplayed()
+        } finally {
+            app.store.update { it.copy(positions = it.positions - ref.key) }
+        }
     }
 }

@@ -1,9 +1,9 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package cc.novelia.app.ui.shelf
 
+import cc.novelia.app.data.model.displayLanguage
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import cc.novelia.app.ui.components.base.AppCheckbox
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.AppIconButton
 import cc.novelia.app.data.updates.withAcknowledgedBookUpdates
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +39,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.novelia.app.data.library.moveShelfBooks
+import cc.novelia.app.data.library.glossaryOwner
+import cc.novelia.app.ui.book.openLocalGlossary
 import cc.novelia.app.data.library.CUSTOM_SHELF_SORT
 import cc.novelia.app.data.library.withShelfSort
 import cc.novelia.app.data.library.withShelfBookMoved
@@ -48,6 +51,8 @@ import cc.novelia.app.data.library.continueReadingBook
 import cc.novelia.app.data.library.ShelfBookType
 import cc.novelia.app.data.library.readingStatuses
 import cc.novelia.app.data.library.shelfGroups
+import cc.novelia.app.data.library.matchingShelfGroups
+import cc.novelia.app.data.library.ShelfVolumeIndex
 import cc.novelia.app.data.library.withReadingStatus
 import cc.novelia.app.data.library.withAutomaticReadingStatus
 import cc.novelia.app.data.library.withVolumeParent
@@ -63,6 +68,14 @@ import cc.novelia.app.data.model.renameShelfFolder
 import cc.novelia.app.data.model.deleteShelfFolder
 import cc.novelia.app.data.model.localFavoriteFolders
 import cc.novelia.app.data.model.Folder
+import cc.novelia.app.data.model.LocalShelfFilter
+import cc.novelia.app.data.model.ShelfFilter
+import cc.novelia.app.data.model.changeShelfFilter
+import cc.novelia.app.data.model.withCommonShelfFilters
+import cc.novelia.app.data.model.ShelfReadingRules
+import cc.novelia.app.data.model.ShelfReadingIndex
+import java.time.LocalDate
+import kotlinx.coroutines.delay
 import cc.novelia.app.data.model.restoredShelfLocation
 import cc.novelia.app.ui.components.base.AppAlertDialog
 import cc.novelia.app.ui.components.base.AppDropdownMenu
@@ -70,11 +83,11 @@ import cc.novelia.app.ui.components.base.AppLazyColumn
 import cc.novelia.app.ui.components.base.AppScrollColumn
 import cc.novelia.app.ui.components.base.AppSheet
 import cc.novelia.app.ui.components.book.BookRow
+import cc.novelia.app.ui.components.book.bookOpenAction
 import cc.novelia.app.ui.components.book.bookRowStatus
 import cc.novelia.app.ui.components.base.ChoiceRow
 import cc.novelia.app.ui.components.base.ConfirmDialog
 import cc.novelia.app.ui.components.documents.CreateBookDocument
-import cc.novelia.app.ui.components.documents.DocumentPickerFallback
 import cc.novelia.app.ui.components.documents.DocumentPickerTypes
 import cc.novelia.app.ui.components.documents.rememberOpenMultipleDocumentsPicker
 import cc.novelia.app.files.exporting.prepareLocalBookExport
@@ -121,6 +134,15 @@ import cc.novelia.app.ui.i18n.Text
     var bookType by rememberSaveable { mutableStateOf(ShelfBookType.All) }
     var fileType by rememberSaveable { mutableStateOf(ShelfBookType.All) }
     var readingStatus by rememberSaveable { mutableStateOf("全部") }
+    var shelfReading by rememberSaveable(stateSaver = readingRulesSaver) { mutableStateOf(ShelfReadingRules()) }
+    var fileReading by rememberSaveable(stateSaver = readingRulesSaver) { mutableStateOf(ShelfReadingRules()) }
+    val savedFilters = remember(state.savedShelfFilters, state.localFiltersInitialized) { state.withCommonShelfFilters().savedShelfFilters }
+    val date by produceState(LocalDate.now()) {
+        while(true) { delay(60_000); value = LocalDate.now() }
+    }
+    val readingIndex = remember(state.positions, state.bookUpdates, state.notes, state.readingHistory, profile?.username, date) {
+        ShelfReadingIndex(state, profile?.username, date)
+    }
     var characterFilter by rememberSaveable(stateSaver = CharacterCountFilterSaver) { mutableStateOf(CharacterCountFilter()) }
     var bulkStatus by remember { mutableStateOf(false) }
     var createFolder by remember { mutableStateOf(false) }; var selected by remember { mutableStateOf<SavedBook?>(null) }; var managing by remember { mutableStateOf(false) }; var selection by remember { mutableStateOf(setOf<String>()) }; var bulkMove by remember { mutableStateOf(false) }
@@ -165,7 +187,7 @@ import cc.novelia.app.ui.i18n.Text
             onSharedDocumentsConsumed(sharedDocuments)
         }
     }
-    val importer = rememberOpenMultipleDocumentsPicker(DocumentPickerTypes.Books) { uris ->
+    val importer = rememberOpenMultipleDocumentsPicker(DocumentPickerTypes.Books, c.snackbar, fallbackEnabled = !importing) { uris ->
         importModel.start(uris)
     }
     val importLocalFiles = {
@@ -174,27 +196,41 @@ import cc.novelia.app.ui.i18n.Text
     val recent = remember(state.books, state.positions) {
         state.continueReadingBook()
     }
-    val settledQuery = rememberDebouncedQuery(query)
-    val filteringVolumes = settledQuery.isNotBlank() || readingStatus != "全部"
+    var presetRevision by remember { mutableIntStateOf(0) }
+    val settledQuery = key(presetRevision) { rememberDebouncedQuery(query) }
+    val filteringVolumes = settledQuery.isNotBlank() || readingStatus != "全部" || shelfReading.active
     val reducedMotion = appReducedMotion()
     val cacheGeneration by c.store.cacheGeneration.collectAsStateWithLifecycle()
-    val shelfGroups = remember(state.books, state.positions, state.shelfBookOrder, folder, settledQuery, sort, bookType, readingStatus) {
-        state.shelfGroups(localOnly = false, folder = folder, query = settledQuery, sort = sort, type = bookType, status = readingStatus)
+    val volumeIndex = remember(state.books) { ShelfVolumeIndex(state.books) }
+    val shelfGroups = remember(volumeIndex, state.positions, state.shelfBookOrder, folder, settledQuery, sort, bookType, readingStatus, shelfReading, readingIndex) {
+        state.shelfGroups(volumeIndex, localOnly = false, folder = folder, query = settledQuery, sort = sort, type = bookType, status = readingStatus, rules = shelfReading, readingIndex = readingIndex)
     }
     val filterShelfCharacters = bookType == ShelfBookType.Web && characterFilter.active
-    val countCandidates = if(bookType == ShelfBookType.Web) shelfGroups.map { it.saved.book } else emptyList()
+    val countCandidates = remember(shelfGroups, filterShelfCharacters) {
+        if(filterShelfCharacters) shelfGroups.map { it.saved.book } else emptyList()
+    }
     // 字数结果留在分页器外，离开书架分区后返回时无需重新补全。
     val characterCounts = rememberShelfCharacterCounts(c, countCandidates, tab == 0 && filterShelfCharacters, profile?.username, cacheGeneration)
-    LaunchedEffect(tab) { managing = false; selection = emptySet() }
-    val allVolumeGroups = remember(state.books) {
-        state.shelfGroups(localOnly = false, folder = "全部", query = "", sort = 2).associateBy { it.saved.book.ref.key }
+    val namesById = remember(folderChoices) { folderChoices.associate { it.id to it.title } }
+    val previewCount: (ShelfFilter) -> Int = remember(volumeIndex, namesById, characterCounts.values, readingIndex) {
+        val snapshot = state
+        val knownCounts = characterCounts.values
+        { conditions: ShelfFilter ->
+            val spec = conditions as LocalShelfFilter
+            val name = spec.folderId?.let { namesById[it] } ?: "全部"
+            snapshot.matchingShelfGroups(volumeIndex, spec.files, name, spec.query, spec.bookType, spec.status, spec.reading, readingIndex).count { group ->
+                val book = group.saved.book
+                spec.characters.matches(book.totalCharacters ?: knownCounts[book.ref.key])
+            }
+        }
     }
+    LaunchedEffect(tab) { managing = false; selection = emptySet() }
     fun volumeLabel(group: ShelfGroup): String {
-        val total = allVolumeGroups[group.saved.book.ref.key]?.volumes?.size ?: 0
+        val total = volumeIndex.volumes(group.saved).size
         return if(filteringVolumes && group.volumes.size != total) "匹配 ${group.volumes.size} / $total 卷" else "本地 $total 卷"
     }
     fun fileAuthors(saved: SavedBook): List<String> = saved.book.authors.filter(String::isNotBlank).ifEmpty {
-        allVolumeGroups[saved.parentWenkuKey]?.saved?.book?.authors.orEmpty().filter(String::isNotBlank)
+        volumeIndex.parentOf(saved)?.book?.authors.orEmpty().filter(String::isNotBlank)
     }
     val incompleteLocalMetadata = remember(state.books) {
         state.books.map { it.book }.filter {
@@ -251,19 +287,20 @@ import cc.novelia.app.ui.i18n.Text
     }) { padding ->
         ShelfPager(tab, { tab = it }, enabled = !batchWorking && !cloudBusy, modifier = Modifier.padding(padding),
             controls = {
-                DocumentPickerFallback(importer, enabled = !importing)
                 DocumentImportPanel(importModel, c::book)
             }) { page ->
             val active = page == tab
             if(page == 2) CloudShelf(c, onOpenBook, selectedBookKey, active = active, observeInvalidation = !favoriteSync,
                 onSelectionStateChanged = updateCloudSelection) else BoxWithConstraints(Modifier.fillMaxSize()) {
                 // 邻页预组合时按自己的分区生成列表，不能复用当前选中页的数据或修剪其批量选择。
-                val baseGroups = if(page == 0) shelfGroups else remember(state.books, state.positions, state.shelfBookOrder, folder, settledQuery, sort, fileType, readingStatus) {
-                    state.shelfGroups(localOnly = true, folder = folder, query = settledQuery, sort = sort,
-                        type = fileType, status = readingStatus)
+                val baseGroups = if(page == 0) shelfGroups else remember(state.books, state.positions, state.shelfBookOrder, folder, settledQuery, sort, fileType, readingStatus, fileReading, readingIndex) {
+                    state.shelfGroups(volumeIndex, localOnly = true, folder = folder, query = settledQuery, sort = sort,
+                        type = fileType, status = readingStatus, rules = fileReading, readingIndex = readingIndex)
                 }
                 val filterCharacters = page == 0 && filterShelfCharacters
-                val groups = if(filterCharacters) baseGroups.filter { characterFilter.matches(characterCounts.count(it.saved.book)) } else baseGroups
+                val groups = if(filterCharacters) remember(baseGroups, characterFilter, characterCounts.values) {
+                    baseGroups.filter { characterFilter.matches(characterCounts.count(it.saved.book)) }
+                } else baseGroups
                 val books = remember(groups) { groups.filter { it.matchesFilters }.map { it.saved } }
                 val grid = if(page == 0) state.shelfGrid else state.localFilesGrid
                 val columns = shelfGridColumns(maxWidth, state.shelfGridDensity)
@@ -273,12 +310,34 @@ import cc.novelia.app.ui.i18n.Text
                 val selectableKeys = remember(books) { books.map { it.book.ref.key }.toSet() }
                 LaunchedEffect(active, selectableKeys) { if(active) selection = selection.intersect(selectableKeys) }
                 val pageManaging = active && managing
-                val toolsExpanded = state.shelfControlsExpanded
+                val (toolsExpanded, toggleTools) = rememberShelfControls(maxHeight, state.shelfControlsExpanded) { expanded ->
+                    c.store.update { it.copy(shelfControlsExpanded = expanded) }
+                }
                 val pageType = if(page == 0) bookType else fileType
+                val reading = if(page == 0) shelfReading else fileReading
+                fun updateReading(value: ShelfReadingRules) { if(page == 0) shelfReading = value else fileReading = value }
+                val currentFilter = LocalShelfFilter(page == 1, folderId, query, sort, pageType, readingStatus, characterFilter, reading).normalized()
+                val presets = ShelfPresets(savedFilters, currentFilter, LocalShelfFilter(files = page == 1, sort = sort),
+                    folderName = { namesById[it.folderId] },
+                    select = {
+                        val spec = it as LocalShelfFilter
+                        if(spec.sort != sort) c.store.update { library -> library.withShelfSort(spec.sort) }
+                        folderId = spec.folderId
+                        query = spec.query
+                        presetRevision++
+                        readingStatus = spec.status
+                        updateReading(spec.reading)
+                        if(page == 0) {
+                            bookType = spec.bookType
+                            characterFilter = spec.characters
+                        } else fileType = spec.bookType
+                    },
+                    change = { before, after, first -> c.store.update { it.withCommonShelfFilters().changeShelfFilter(before, after, first) } },
+                    previewCount = previewCount, folders = { folderChoices })
                 val layout = rememberShelfLayoutState(grid, groupKeys, columns)
                 val listState = layout.current(grid)
                 val showControlsToggle = !managing && !batchWorking
-                val continueBook = recent?.takeIf { page == 0 && active && !pageManaging }
+                val continueBook = recent?.takeIf { page == 0 && active && !pageManaging && (maxHeight >= 252.dp || !toolsExpanded) }
                 val density = LocalDensity.current
                 val collapseThreshold = with(density) { 48.dp.roundToPx() }
                 val continueExpanded by remember(listState, collapseThreshold) {
@@ -290,20 +349,24 @@ import cc.novelia.app.ui.i18n.Text
                 LaunchedEffect(active) { if(!active) filtersExpanded = false }
                 val focus = LocalFocusManager.current
                 var controlsHeight by remember { mutableIntStateOf(0) }
-                val gridHit = rememberShelfGridHitTest(layout.grid, gridRows.map { groupRow -> groupRow.map { it.saved.book.ref.key } }, columns)
+                val gridHit = rememberShelfGridHitTest(layout.grid, remember(groupKeys, columns) { groupKeys.chunked(columns) }, columns)
                 val selectionEnabled = active && !batchWorking
                 val reorderBooks = selectionEnabled && sort == CUSTOM_SHELF_SORT
-                val reorderKeys = remember(reorderBooks, groupKeys, selectableKeys) {
-                    if(reorderBooks) groupKeys.filter { it in selectableKeys } else emptyList()
-                }
+                val selectableOrder = remember(books) { books.map { it.book.ref.key } }
+                val reorderKeys = if(reorderBooks) selectableOrder else emptyList()
                 val dragSelection = rememberShelfDragSelection(listState,
-                    groupKeys.filter { it in selectableKeys },
+                    selectableOrder,
                     selection, pageManaging, selectionEnabled,
                     onBegin = { managing = true; filtersExpanded = false; focus.clearFocus() }, onSelection = { selection = it.intersect(selectableKeys) },
                     hitTest = if(grid) gridHit else null, reorderKeys = reorderKeys,
                     onReorder = { key, target, after -> c.store.update { it.withShelfBookMoved(key, target, after) } })
                 val dropColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .8f)
                 val dropOutline = MaterialTheme.colorScheme.primary
+                val dropGap by remember(dragSelection, groupKeys, grid, columns) {
+                    derivedStateOf {
+                        shelfDropGap(groupKeys, dragSelection.draggedBook, dragSelection.dropTarget, if (grid) columns else 1)
+                    }
+                }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val filterHeight = maxHeight * .9f
                     Column(Modifier.fillMaxSize()) {
@@ -312,18 +375,17 @@ import cc.novelia.app.ui.i18n.Text
                             { value -> c.action { c.store.updateAndFlush { it.withShelfSort(value) } } },
                             query, { query = it }, readingStatus, { readingStatus = it },
                             filtersExpanded, { filtersExpanded = it }, filterHeight, { createFolder = true }, { renameFolder = true }, { deleteFolder = true },
+                            reading = reading, onReading = ::updateReading,
                             characters = characterFilter, onCharacters = { characterFilter = it },
-                            countLabel = "${groups.size} 本" + groups.sumOf { it.volumes.size }.takeIf { it > 0 }?.let { " · $it 分卷" }.orEmpty(),
+                            countLabel = remember(groups) { "${groups.size} 本" + groups.sumOf { it.volumes.size }.takeIf { it > 0 }?.let { " · $it 分卷" }.orEmpty() },
                             visible = !pageManaging, active = active, modifier = Modifier.onSizeChanged { controlsHeight = it.height },
                             grid = grid, onToggleLayout = { c.store.update { if(page == 0) it.copy(shelfGrid = !it.shelfGrid) else it.copy(localFilesGrid = !it.localFilesGrid) } },
-                            folderOrder = state.localFavoriteFolderOrder, collapsed = !toolsExpanded,
+                            folderOrder = state.localFavoriteFolderOrder, collapsed = !toolsExpanded, presets = presets,
                             onOrderFolders = { order -> c.store.update { it.copy(localFavoriteFolderOrder = order) } },
                             footer = {
                                 if(showControlsToggle) ShelfControlsToggle(toolsExpanded,
-                                    folder != "全部" || query.isNotBlank() || readingStatus != "全部" || pageType != ShelfBookType.All,
-                                    enabled = active) {
-                                    c.store.update { it.copy(shelfControlsExpanded = !it.shelfControlsExpanded) }
-                                }
+                                    folder != "全部" || query.isNotBlank() || readingStatus != "全部" || reading.active || pageType != ShelfBookType.All,
+                                    enabled = active, onToggle = toggleTools)
                             }) {
                             if(filterCharacters) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                                 val unknown = countCandidates.count { characterCounts.count(it) == null }
@@ -336,7 +398,7 @@ import cc.novelia.app.ui.i18n.Text
                             if(dragSelection.dragging && dragSelection.draggedBook == null) with(density) { controlsHeight.toDp() } else 48.dp,
                             onSelectAll = { selection = selectableKeys },
                             onFinish = { managing = false; selection = emptySet() })
-                        ShelfLayoutTransition(grid, Modifier.weight(1f)) { showGrid ->
+                        ShelfLayoutTransition(grid, Modifier.weight(1f), active = active && !pageManaging) { showGrid ->
                         AppLazyColumn(modifier = Modifier.fillMaxSize(),
                             listModifier = Modifier.testTag(if(showGrid) "shelf-books-grid" else "shelf-books")
                                 .shelfDragSelection(dragSelection, selectionEnabled && showGrid == grid), state = layout.current(showGrid),
@@ -345,23 +407,24 @@ import cc.novelia.app.ui.i18n.Text
                             contentPadding = PaddingValues(top = if(showGrid) 8.dp else 0.dp, bottom = if(continueBook != null)
                                 with(density) { continueHeight.toDp() } + 32.dp else 0.dp)) {
                             if(groups.isEmpty()) item {
-                                if(query.isNotBlank() || folder != "全部" || readingStatus != "全部" || pageType != ShelfBookType.All)
-                                    EmptyState("没有符合条件的小说", if(filterCharacters) "可以放宽字数范围、包含未知作品或继续补全字数。" else "试试其他书名、作者、类型或阅读状态。", action = "清除筛选", onAction = { query = ""; folderId = null; readingStatus = "全部"; bookType = ShelfBookType.All; fileType = ShelfBookType.All; characterFilter = CharacterCountFilter() })
-                                else EmptyState(if(page == 1) "把故事装进口袋" else "书架等你来填满", if(page == 1) "支持 EPUB、TXT 和 SRT，导入后即可离线阅读。" else "去发现喜欢的小说，或导入你已有的文件。", action = if(page == 1) "导入文件" else "去发现", onAction = { if(page == 1) importLocalFiles() else c.go("discover") }, sticker = Sticker.Welcome)
+                                if(query.isNotBlank() || folder != "全部" || readingStatus != "全部" || reading.active || pageType != ShelfBookType.All)
+                                    EmptyState("没有符合条件的小说", if(filterCharacters) "可补全字数或包含字数未知的作品" else null, action = "清除筛选", onAction = { presets.select(presets.clear) })
+                                else EmptyState(if(page == 1) "暂无本地文件" else "书架暂无书籍", if(page == 1) "EPUB · TXT · SRT" else null, action = if(page == 1) "导入文件" else "去发现", onAction = { if(page == 1) importLocalFiles() else c.go("discover") }, sticker = Sticker.Welcome)
                             }
                             if(showGrid) items(gridRows, key = { it.first().saved.book.ref.key }, contentType = { "cover-row" }) { groupRow ->
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     groupRow.forEach { group -> key(group.saved.book.ref.key) {
                                         val saved = group.saved
                                         val key = saved.book.ref.key
-                                        val volumes = allVolumeGroups[key]?.volumes.orEmpty()
+                                        val volumes = volumeIndex.volumes(saved)
                                         val recentVolume = volumes.filter { it.book.ref.key in state.positions }.maxByOrNull { state.positions.getValue(it.book.ref.key).updatedAt }
                                         val readingBook = recentVolume ?: saved
                                         val status = bookRowStatus(readingBook.book, readingBook, state.positions[readingBook.book.ref.key],
                                             state.bookUpdates[readingBook.book.ref.key], profile?.username)
+                                        val openDetails = bookOpenAction(saved.book) { filtersExpanded = false; onOpenBook(saved.book.ref) }
                                         val open = { if(!dragSelection.dragging && !batchWorking) {
                                             if(pageManaging) { if(key in selectableKeys) selection = if(key in selection) selection - key else selection + key }
-                                            else { filtersExpanded = false; onOpenBook(saved.book.ref) }
+                                            else openDetails()
                                         } }
                                         LaunchedEffect(active, saved.book.ref, profile?.username, state.syncStatus[profile?.username]?.lastSuccessAt) {
                                             if(active && profile != null && saved.book.ref.isWebNovel) {
@@ -370,7 +433,9 @@ import cc.novelia.app.ui.i18n.Text
                                                 catch(_: Exception) { /* 离线保留已有进度。 */ }
                                             }
                                         }
-                                        ShelfCoverCard(saved.book, status, open, Modifier.weight(1f).testTag("shelf-book-$key").drawWithContent {
+                                        ShelfCoverCard(saved.book, status, open, Modifier.weight(1f)
+                                            .shelfDropOffset(key, dropGap, reorderBooks && showGrid == grid, reducedMotion)
+                                            .testTag("shelf-book-$key").drawWithContent {
                                             drawContent()
                                             if(dragSelection.dropTarget == key) drawRect(dropOutline, style = Stroke(3.dp.toPx()))
                                         }.localizedSemantics { l ->
@@ -392,20 +457,20 @@ import cc.novelia.app.ui.i18n.Text
                                     catch(e: kotlinx.coroutines.CancellationException) { throw e }
                                     catch(_: Exception) { /* 离线时保留已知的本地和云端位置。 */ }
                                 }
-                                val selectionColor = animateColorAsState(
-                                    when {
-                                        pageManaging && saved.book.ref.key in selection -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f)
-                                        !pageManaging && saved.book.ref.key == selectedBookKey -> MaterialTheme.colorScheme.secondaryContainer
-                                        else -> Color.Transparent
-                                    },
-                                    animationSpec = tween(if(reducedMotion) 0 else AppMotion.Release), label = "shelf-selection"
-                                )
+                                val selectionTarget = when {
+                                    pageManaging && saved.book.ref.key in selection -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f)
+                                    !pageManaging && saved.book.ref.key == selectedBookKey -> MaterialTheme.colorScheme.secondaryContainer
+                                    else -> Color.Transparent
+                                }
+                                val selectionColor = if(reducedMotion) null else animateColorAsState(
+                                    selectionTarget, animationSpec = tween(AppMotion.Release), label = "shelf-selection")
                                 val selectable = saved.book.ref.key in selectableKeys
+                                val openDetails = bookOpenAction(saved.book) { filtersExpanded = false; onOpenBook(saved.book.ref) }
                                 // 没有移动的长按松手也可能到达子项 clickable；由长按手势处理，不能再切换一次勾选。
                                 val onOpen = {
                                     if(!dragSelection.dragging) {
                                         if(pageManaging) { if(selectable && !batchWorking) selection = if(saved.book.ref.key in selection) selection - saved.book.ref.key else selection + saved.book.ref.key }
-                                        else { filtersExpanded = false; onOpenBook(saved.book.ref) }
+                                        else openDetails()
                                     }
                                 }
                                 val position = state.positions[saved.book.ref.key]
@@ -422,13 +487,15 @@ import cc.novelia.app.ui.i18n.Text
                                         if(active && selectable && !batchWorking) onLongClick(l("选择${saved.book.title}")) { dragSelection.selectOne(saved.book.ref.key); true }
                                         customActions = dragSelection.reorderActions(saved.book.ref.key)
                                     }
+                                val motion = shelfSelectionMotion(pageManaging && saved.book.ref.key in selection)
                                 val trailing: @Composable () -> Unit = {
-                                    if(pageManaging) AppCheckbox(saved.book.ref.key in selection, { checked ->
+                                    if(pageManaging) motion.Checkbox({ checked ->
                                         if(!dragSelection.dragging) selection = if(checked) selection + saved.book.ref.key else selection - saved.book.ref.key
                                     }, enabled = selectable && !batchWorking) else AppIconButton(onClick = { if(!dragSelection.dragging) selected = saved }) { Icon(Icons.Outlined.MoreVert, "管理 ${saved.book.title}") }
                                 }
-                                Column(itemMotion.testTag("shelf-book-${saved.book.ref.key}").drawBehind {
-                                    drawRect(if(dragSelection.dropTarget == saved.book.ref.key) dropColor else selectionColor.value)
+                                Column(itemMotion.shelfDropOffset(saved.book.ref.key, dropGap, reorderBooks && showGrid == grid, reducedMotion)
+                                    .testTag("shelf-book-${saved.book.ref.key}").drawBehind {
+                                    drawRect(if(dragSelection.dropTarget == saved.book.ref.key) dropColor else selectionColor?.value ?: selectionTarget)
                                 }
                                     .localizedSemantics { l -> if(!pageManaging && saved.book.ref.key == selectedBookKey) stateDescription = l("已选中") }) {
                                     val book = when {
@@ -439,7 +506,7 @@ import cc.novelia.app.ui.i18n.Text
                                     BookRow(book, onOpen,
                                         status = bookRowStatus(saved.book, saved, state.positions[saved.book.ref.key], state.bookUpdates[saved.book.ref.key], profile?.username),
                                         showCharacterCount = filterCharacters, compactMetadata = page == 0, trailing = trailing,
-                                        showLocalAuthors = true,
+                                        showLocalAuthors = true, coverModifier = motion.cover,
                                         onRead = onRead)
                                     if(saved.book.ref.isVolumeParent && !pageManaging) AppTextButton(onOpen, Modifier.padding(start = 12.dp)) {
                                         Text(volumeLabel(group))
@@ -459,7 +526,7 @@ import cc.novelia.app.ui.i18n.Text
                             { book, position -> c.read(book.ref, position.chapterId) },
                             Modifier.align(Alignment.BottomEnd)
                                 .padding(end = 16.dp, bottom = 16.dp + with(density) { pagingControlsHeight.toDp() })
-                                .onSizeChanged { continueHeight = it.height }, expanded = continueExpanded)
+                                .onSizeChanged { continueHeight = it.height }, expanded = continueExpanded && maxHeight >= 252.dp)
                     }
                 }
             }
@@ -470,7 +537,10 @@ import cc.novelia.app.ui.i18n.Text
         binding.account?.let { account -> key(binding) {
             FavoriteSyncSheet(account, onCheck = { priority, status -> c.previewFavoriteSync(binding, priority, status) },
                 onApply = { plan, status, progress -> c.applyFavoriteSync(binding, plan, status, progress) },
-                onDismiss = { favoriteSync = false }, onFinished = { favoriteSync = false; c.message(it) })
+                onDismiss = { favoriteSync = false }, onFinished = { result ->
+                    favoriteSync = false
+                    if(result.queued == 0) c.celebrate(result.message, Sticker.Celebrate) else c.message(result.message)
+                })
         } }
     }
     if(createFolder) TextPrompt("新建收藏夹", "名称", onDismiss = { createFolder = false }) { name -> c.action { c.store.update { it.createShelfFolder(name.trim()) } } }
@@ -484,10 +554,10 @@ import cc.novelia.app.ui.i18n.Text
             c.action {
                 try {
                     val previous = c.store.state.value.books
-                    val deleted = c.store.removeShelfBooks(refs)
+                    val deleted = c.store.removeShelfBooks(refs, deleteCopiesConfirmed = deletesCopies)
                     managing = false; selection = emptySet(); batchWorking = false
                     if(deleted.isNotEmpty()) c.message("已移出 ${refs.size} 本书，并删除 ${deleted.size} 份本地副本")
-                    else c.message("已移出 ${refs.size} 本书", actionLabel = "撤销") {
+                    else if(c.notices.showSnackbar("已移出 ${refs.size} 本书", actionLabel = "撤销", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed)
                         c.store.update { restoreRemovedShelfBooks(it, previous, refs) }
                     }
                 } finally { batchWorking = false }
@@ -536,51 +606,42 @@ import cc.novelia.app.ui.i18n.Text
         }) { Text("恢复自动管理") }
     } }, confirmButton = {})
     renamingDocument?.let { saved -> TextPrompt("重命名本地小说", "名称", saved.book.title, { renamingDocument = null }) { name ->
-        c.action("小说已重命名") { withContext(Dispatchers.IO) { c.store.renameDocument(saved.book.ref.id, name) } }
+        c.action { withContext(Dispatchers.IO) { c.store.renameDocument(saved.book.ref.id, name) } }
     } }
     selected?.let { saved -> AppSheet(onDismissRequest = { selected = null }) { AppScrollColumn(modifier = Modifier.navigationBarsPadding(), contentModifier = Modifier.padding(bottom = 28.dp)) {
-        Text(saved.book.title, Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge, maxLines = 2)
-        if(saved.book.ref.isLocal) MenuRow("书籍详情", "查看阅读时长和管理封面", Icons.Outlined.Info, {
+        Text(saved.book.title, Modifier.padding(20.dp), language = saved.book.displayLanguage, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+        if(saved.book.ref.isLocal) MenuRow("书籍详情", Icons.Outlined.Info, {
             selected = null; c.showBookDetails(saved.book.ref)
         })
-        if(saved.book.ref.isLocalSeries) MenuRow("编辑总集", "修改资料和分卷", Icons.Outlined.Edit, {
+        if(saved.book.ref.isLocalSeries) MenuRow("编辑总集", Icons.Outlined.Edit, {
             selected = null; c.editLocalSeries(saved.book.ref)
         })
-        if(saved.hasUpdates) MenuRow("标记更新已读", "清除本书的更新提示", Icons.Outlined.DoneAll, { c.store.update { it.withAcknowledgedBookUpdates(saved.book.ref) }; selected = null })
-        MenuRow(if(saved.pinned) "取消置顶" else "置顶", "在书架顶部显示", Icons.Outlined.PushPin, { c.store.update { it.copy(books = it.books.map { b -> if(b.book.ref == saved.book.ref) b.copy(pinned = !b.pinned) else b }) }; selected = null })
+        if(saved.hasUpdates) MenuRow("标记更新已读", Icons.Outlined.DoneAll, { c.store.update { it.withAcknowledgedBookUpdates(saved.book.ref) }; selected = null })
+        MenuRow(if(saved.pinned) "取消置顶" else "置顶", Icons.Outlined.PushPin, { c.store.update { it.copy(books = it.books.map { b -> if(b.book.ref == saved.book.ref) b.copy(pinned = !b.pinned) else b }) }; selected = null })
         ChoiceRow("阅读状态", readingStatuses, readingStatuses.indexOf(saved.status)) { status -> c.store.update { it.withReadingStatus(setOf(saved.book.ref.key), readingStatuses[status]) }; selected = null }
-        if(saved.readingStatusControl?.automatic != true) MenuRow("恢复自动管理", "当前为手动设置或旧版保留状态，自动阅读不会覆盖", Icons.Outlined.Sync, {
+        if(saved.readingStatusControl?.automatic != true) MenuRow("恢复自动管理", "当前状态已固定", Icons.Outlined.Sync, {
             c.store.update { it.withAutomaticReadingStatus(setOf(saved.book.ref.key)) }; selected = null
-        }) else Text(if(state.autoReadingStatus) "阅读状态由自动管理；手动选择后将固定状态" else "自动记录已关闭，当前状态保留",
+        }) else Text(if(state.autoReadingStatus) "自动管理 · 手动选择后固定" else "自动记录已关闭",
             Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
         val parent = state.books.firstOrNull { it.book.ref.isVolumeParent && it.book.ref.key == saved.parentWenkuKey }
         if(parent != null) Text("所属收藏夹：${parent.folder}", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
         else if(!saved.book.ref.isLocalSeries) ChoiceRow("收藏夹", orderedFolders, orderedFolders.indexOf(saved.folder)) { index -> c.store.saveBook(saved.book, orderedFolders[index]); selected = null }
-        if(saved.book.ref.isWenku) MenuRow("管理挂载分卷", "选择已导入的书籍作为分卷", Icons.Outlined.LibraryAdd, { selected = null; volumeManager = saved })
+        if(saved.book.ref.isWenku) MenuRow("管理挂载分卷", Icons.Outlined.LibraryAdd, { selected = null; volumeManager = saved })
         if(saved.book.ref.isWenku && state.books.any { it.parentWenkuKey == saved.book.ref.key }) WenkuSiteOrderActions(c, saved.book.ref.key)
-        if(saved.book.ref.isLocal) MenuRow(if(parent == null) "挂载到文库或总集" else "更换或取消挂载", parent?.let { "当前挂载：${it.book.title}" } ?: "将本书添加为分卷", Icons.Outlined.DriveFileMove, { selected = null; volumeParentPicker = saved })
-        if(saved.book.ref.isLocal) MenuRow("重命名", "修改本地小说或分卷名称", Icons.Outlined.Edit, { selected = null; renamingDocument = saved })
-        if(saved.book.ref.isLocal) MenuRow("本地术语表", "维护此文件的专有名词", Icons.Outlined.Translate, { selected = null; c.go("glossary/${saved.book.ref.key}") })
-        if(saved.book.ref.isLocal) MenuRow("导出原文件", "保留原格式；原件缺失时导出正文 TXT", Icons.Outlined.IosShare, { c.action {
+        if(saved.book.ref.isLocal) MenuRow(if(parent == null) "挂载到文库或总集" else "更换或取消挂载", parent?.let { "当前挂载：${it.book.title}" } ?: "", Icons.Outlined.DriveFileMove, { selected = null; volumeParentPicker = saved })
+        if(saved.book.ref.isLocal) MenuRow("重命名", Icons.Outlined.Edit, { selected = null; renamingDocument = saved })
+        if(saved.book.ref.isLocal) MenuRow("本地术语表", Icons.Outlined.Translate, {
+            selected = null
+            c.openLocalGlossary(state.glossaryOwner(saved.book.ref))
+        })
+        if(saved.book.ref.isLocal) MenuRow("导出原文件", "原件缺失时导出 TXT", Icons.Outlined.IosShare, { c.action {
             val export = withContext(Dispatchers.IO) { prepareLocalBookExport(c.store, saved.book.ref.id) }
             localExportId = saved.book.ref.id
             localExportOriginal = export.original
             selected = null
             sourceExporter.launch(export.fileName)
         } })
-        MenuRow("移出书架", if(saved.book.ref.isLocal && state.deleteLocalCopyOnShelfRemoval) "同时删除导入副本，无法撤销；原文件不受影响" else "保留文件和阅读记录，移除后可撤销", Icons.Outlined.RemoveCircleOutline, {
-            val previous = c.store.state.value.books
-            selected = null
-            c.action {
-                val deleted = c.store.removeShelfBook(saved.book.ref)
-                if(deleted) { c.message("已移出书架并删除「${saved.book.title}」的导入副本"); return@action }
-                c.message("已将「${saved.book.title}」移出书架", actionLabel = "撤销") {
-                    c.store.update { current ->
-                        restoreRemovedShelfBook(current, previous, saved.book.ref)
-                    }
-                }
-            }
-        })
+        ShelfRemovalOption(c, saved.book, state.deleteLocalCopyOnShelfRemoval, fromFavorites = false) { selected = null }
         if(saved.book.ref.isLocal) MenuRow("删除本地小说", "删除导入副本及对应下载，保留阅读记录", Icons.Outlined.DeleteOutline, { selected = null; deletingDocument = saved })
         if(!saved.book.ref.isLocalSeries) MenuRow("彻底删除", if(saved.book.ref.isWenku) "移出书架并删除全部分卷、对应下载和阅读资料" else "移出书架并删除副本、对应下载和阅读资料", Icons.Outlined.DeleteForever, {
             selected = null; permanentDeletion = setOf(saved.book.ref)

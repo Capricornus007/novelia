@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +22,7 @@ import cc.novelia.app.ui.account.ProfileMenuRow
 import cc.novelia.app.ui.account.ProfileSectionTitle
 import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.components.documents.*
+import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.feedback.StickerPacks
 import cc.novelia.app.ui.feedback.asStickerPack
 import cc.novelia.app.ui.navigation.AppController
@@ -56,14 +58,14 @@ internal fun StickerPackScreen(c: AppController) {
             finally { busy = false }
         }
     }
-    val importer = rememberOpenDocumentPicker(DocumentPickerTypes.Backup) { uri ->
+    val importer = rememberOpenDocumentPicker(DocumentPickerTypes.Backup, c.snackbar, fallbackEnabled = !busy && draftId == null && previewId == null) { uri ->
         if(uri != null) operation {
             val pack = withContext(Dispatchers.IO) {
                 c.app.contentResolver.openInputStream(uri)?.use { store.importArchive(it) } ?: kotlin.error("无法读取贴纸包")
             }
             c.store.update { it.copy(stickerPackId = pack.id) }
             previewId = pack.id
-            c.message("贴纸集已导入并启用")
+            c.celebrate("贴纸集已导入并启用", Sticker.Celebrate)
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -85,7 +87,7 @@ internal fun StickerPackScreen(c: AppController) {
         }
     }
     if(draft != null) {
-        StickerPackEditor(store, draft, onBack = { draftId = null; cachedDraft = null }, onSaved = { pack ->
+        StickerPackEditor(store, draft, c.snackbar, onBack = { draftId = null; cachedDraft = null }, onSaved = { pack ->
             c.store.update { it.copy(stickerPackId = pack.id) }
             draftId = null
             cachedDraft = null
@@ -129,7 +131,6 @@ internal fun StickerPackScreen(c: AppController) {
                                 primaryModifier = Modifier.testTag("sticker-pack-create"), secondaryModifier = Modifier.testTag("sticker-pack-import"))
                         }
                     }
-                    DocumentPickerFallback(importer, enabled = !busy)
                     if(busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())
                     (error ?: library.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if(library.drafts.isNotEmpty()) ProfileSectionTitle("未完成的制作 · ${library.drafts.size}")

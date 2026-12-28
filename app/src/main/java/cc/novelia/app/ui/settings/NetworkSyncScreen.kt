@@ -1,11 +1,13 @@
 package cc.novelia.app.ui.settings
 
 import cc.novelia.app.ui.components.base.AppButton
+import cc.novelia.app.ui.components.base.preferenceClick
 import cc.novelia.app.ui.components.base.AppTextButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -22,12 +24,15 @@ import cc.novelia.app.data.sync.synchronizePending
 import cc.novelia.app.ui.account.*
 import cc.novelia.app.ui.components.base.ConfirmDialog
 import cc.novelia.app.ui.components.base.syncTime
+import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.navigation.AppController
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
 /** “我的”、设置分类和旧的网络深链共用同一页面。 */
-@Composable fun NetworkSyncScreen(c: AppController, onBack: () -> Unit = c::back) {
+@Composable fun NetworkSyncScreen(c: AppController, searchTarget: String? = null, onBack: () -> Unit = c::back) = CompositionLocalProvider(
+    LocalRecentSettings provides c.recentSettings
+) {
     val state by c.store.state.collectAsStateWithLifecycle()
     val profile by c.session.profile.collectAsStateWithLifecycle()
     val account = profile?.username
@@ -42,7 +47,7 @@ import cc.novelia.app.ui.i18n.Icon
     val webDavConfig by c.app.webDavConfig.config.collectAsStateWithLifecycle()
     val webDavStatus by c.app.webDav.status.collectAsStateWithLifecycle()
     ProfileDetailScreen("网络与同步", onBack) { padding ->
-        ProfileDetailList(Modifier.padding(padding).testTag("network-sync-list")) {
+        SearchableSettingsList(Modifier.padding(padding).testTag("network-sync-list"), searchTarget) {
             item(key = "account-status") {
                 ProfileDetailCard(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -50,7 +55,7 @@ import cc.novelia.app.ui.i18n.Icon
                         Text("原站账号同步", style = MaterialTheme.typography.titleLarge)
                         if(account == null) {
                             Text("登录后同步收藏和阅读进度。", style = MaterialTheme.typography.bodyMedium)
-                            AppButton(onClick = { c.go("login") }) { Text("登录") }
+                            AppButton(onClick = preferenceClick { c.go("login") }) { Text("登录") }
                         } else {
                             Text("当前账号：$account", style = MaterialTheme.typography.titleMedium)
                             Text(when {
@@ -61,8 +66,8 @@ import cc.novelia.app.ui.i18n.Icon
                             }, style = MaterialTheme.typography.bodyLarge)
                             Text("最近成功：${syncTime(status.lastSuccessAt)}\n最近尝试：${syncTime(status.lastAttemptAt)}",
                                 style = MaterialTheme.typography.bodySmall)
-                            if(status.requiresLogin) AppButton(onClick = { c.go("login") }) { Text("重新登录") }
-                            AppButton(onClick = {
+                            if(status.requiresLogin) AppButton(onClick = preferenceClick { c.go("login") }) { Text("重新登录") }
+                            AppButton(onClick = preferenceClick {
                                 val binding = c.session.capture()
                                 busy = true
                                 c.action {
@@ -71,7 +76,9 @@ import cc.novelia.app.ui.i18n.Icon
                                         val result = synchronizePending(c.app, manual = true, binding = binding)
                                         c.session.ensureCurrent(binding)
                                         val remaining = c.store.state.value.pending.count { it.account == binding.account }
-                                        c.message(if(remaining == 0) "同步完成" else "已同步 ${result.completed} 项，剩余 $remaining 项请查看下方原因")
+                                        if(remaining > 0) c.message("已同步 ${result.completed} 项，剩余 $remaining 项请查看下方原因")
+                                        else if(result.completed > 0 && result.failures.isEmpty() && !result.requiresLogin && !result.retry)
+                                            c.celebrate("已同步 ${result.completed} 项", Sticker.Celebrate)
                                     } finally { busy = false }
                                 }
                             }, enabled = !busy && !running && pending.isNotEmpty()) {
@@ -82,6 +89,12 @@ import cc.novelia.app.ui.i18n.Icon
                 }
             }
             item(key = "automatic-sync") { ProfileToggle("联网自动同步", "自动重试当前账号的收藏和阅读进度", state.autoSync) { enabled -> c.store.update { it.copy(autoSync = enabled) } } }
+            item(key = "login-protection") {
+                val protection by c.session.credentialProtection.collectAsStateWithLifecycle()
+                LoginProtectionPreference(protection) { protect, discard ->
+                    c.session.changeCredentialProtection(c.forumSession, protect, discard)
+                }
+            }
             item { ProfileSectionTitle("多设备同步") }
             item(key = "webdav") { ProfileMenuRow("WebDAV 多设备同步", when {
                 webDavStatus.running -> "正在同步…"
@@ -101,18 +114,20 @@ import cc.novelia.app.ui.i18n.Icon
             item(key = "network-diagnostics") { ProfileMenuRow("网络诊断与日志", "检查连接、复现问题并导出日志", Icons.Outlined.Wifi, { echSettings = true }) }
             if(account != null && pending.isNotEmpty()) {
                 item { ProfileSectionTitle("待同步操作 · ${pending.size}") }
-                items(pending, key = { "pending-${it.id}" }) { action ->
-                    val book = state.books.firstOrNull { it.book.ref.key == pendingBookKey(action) }
-                    val operation = when { action.path.startsWith("user/read-history/") -> if(action.method == "DELETE") "删除阅读历史" else "阅读进度"; action.method == "DELETE" -> "移除云端收藏"; else -> "保存云端收藏" }
-                    ProfileDetailCard(Modifier.testTag("pending-sync-${action.id}")) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(book?.book?.title ?: "作品操作", style = MaterialTheme.typography.titleMedium)
-                            Text(operation, style = MaterialTheme.typography.labelLarge)
-                            Text(if (action.id in inFlight) "正在同步…" else status.failures[action.id] ?: if(state.autoSync) "等待联网自动同步" else "等待手动同步", style = MaterialTheme.typography.bodyMedium)
-                            AppTextButton(onClick = {
-                                val binding = c.session.capture()
-                                if(binding.account == account) removing = action to binding
-                            }, enabled = !busy && !running) { Text("移除此操作") }
+                tail = {
+                    items(pending, key = { "pending-${it.id}" }) { action ->
+                        val book = state.books.firstOrNull { it.book.ref.key == pendingBookKey(action) }
+                        val operation = when { action.path.startsWith("user/read-history/") -> if(action.method == "DELETE") "删除阅读历史" else "阅读进度"; action.method == "DELETE" -> "移除云端收藏"; else -> "保存云端收藏" }
+                        ProfileDetailCard(Modifier.testTag("pending-sync-${action.id}")) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(book?.book?.title ?: "作品操作", style = MaterialTheme.typography.titleMedium)
+                                Text(operation, style = MaterialTheme.typography.labelLarge)
+                                Text(if (action.id in inFlight) "正在同步…" else status.failures[action.id] ?: if(state.autoSync) "等待联网自动同步" else "等待手动同步", style = MaterialTheme.typography.bodyMedium)
+                                AppTextButton(onClick = {
+                                    val binding = c.session.capture()
+                                    if(binding.account == account) removing = action to binding
+                                }, enabled = !busy && !running) { Text("移除此操作") }
+                            }
                         }
                     }
                 }

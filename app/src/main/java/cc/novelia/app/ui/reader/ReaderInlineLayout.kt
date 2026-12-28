@@ -1,5 +1,9 @@
 package cc.novelia.app.ui.reader
 
+import androidx.compose.ui.graphics.toArgb
+
+import cc.novelia.app.ui.theme.LanguageFontFaces
+import cc.novelia.app.ui.theme.nativeTypeface
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -16,6 +20,7 @@ import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import cc.novelia.app.data.model.InlineKind
+import cc.novelia.app.reader.fontLanguage
 import cc.novelia.app.reader.TextPart
 import kotlin.math.ceil
 import kotlin.math.max
@@ -68,8 +73,14 @@ internal class ReaderLineHeightSpan(private val height: Int, private val preserv
 }
 
 /** 底文仍占原 UTF-16 区间；一组 Ruby 同行排版，超宽组缩放到视口内。 */
-internal class ReaderRubySpan(private val reading: String, private val maxWidth: Int) : ReplacementSpan() {
-    private fun rubyPaint(paint: Paint) = Paint(paint).apply { textSize = paint.textSize * .5f; isUnderlineText = false; isStrikeThruText = false }
+internal class ReaderRubySpan(private val reading: String, private val maxWidth: Int,
+    private val rubyFace: Typeface? = null) : ReplacementSpan() {
+    private fun rubyPaint(paint: Paint) = Paint(paint).apply {
+        textSize = paint.textSize * .5f
+        if (rubyFace != null) typeface = rubyFace
+        isUnderlineText = false
+        isStrikeThruText = false
+    }
     private fun width(paint: Paint, text: CharSequence, start: Int, end: Int): Float =
         min(maxWidth.toFloat(), max(paint.measureText(text, start, end), rubyPaint(paint).measureText(reading))).coerceAtLeast(1f)
 
@@ -103,9 +114,11 @@ internal class ReaderRubySpan(private val reading: String, private val maxWidth:
     }
 }
 
-internal fun SpannableStringBuilder.addReaderInline(part: TextPart, offset: Int, width: Int) {
+internal fun SpannableStringBuilder.addReaderInline(part: TextPart, offset: Int, width: Int,
+    faces: LanguageFontFaces? = null) {
     var rubyEnd = -1
-    for (mark in part.inline.sortedWith(compareBy({ it.start }, { it.end }))) {
+    // 先放置原书强调，再让注音叠加这些强调；底文和注音可使用不同语言的基础字形。
+    for (mark in part.inline.sortedWith(compareBy({ it.kind == InlineKind.Ruby }, { it.start }, { it.end }))) {
         if (!mark.validFor(part.text)) continue
         val span = when (mark.kind) {
             InlineKind.Bold -> StyleSpan(Typeface.BOLD)
@@ -117,7 +130,12 @@ internal fun SpannableStringBuilder.addReaderInline(part: TextPart, offset: Int,
             InlineKind.Ruby -> {
                 if (mark.start < rubyEnd || '\n' in part.text.substring(mark.start, mark.end)) continue
                 rubyEnd = mark.end
-                ReaderRubySpan(mark.value, width)
+                val rubyFace = faces?.let { fonts ->
+                    val emphasis = getSpans(offset + mark.start, offset + mark.start + 1, StyleSpan::class.java)
+                        .fold(Typeface.NORMAL) { style, span -> style or span.style }
+                    fonts.runs(mark.value, part.fontLanguage).firstOrNull()?.let { fonts[it.language].nativeTypeface(emphasis) }
+                }
+                ReaderRubySpan(mark.value, width, rubyFace)
             }
         }
         setSpan(span, offset + mark.start, offset + mark.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -147,6 +165,37 @@ internal fun StaticLayout.readerSelectionPath(start: Int, end: Int, path: androi
         if (rubyStart < right && rubyEnd > left) { left = minOf(left, rubyStart); right = maxOf(right, rubyEnd) }
     }
     getSelectionPath(left, right, path)
+}
+
+internal fun StaticLayout.drawNoteUnderline(canvas: android.graphics.Canvas, stroke: UnderlineStroke, thickness: Float,
+    sliceStart: Int = 0, sliceEnd: Int = text.length) {
+    val start = maxOf(stroke.range.min, sliceStart)
+    val end = minOf(stroke.range.max, sliceEnd)
+    val tip = stroke.range.min + stroke.fraction * stroke.range.length
+    if (end <= start || tip <= start) return
+    val visible = canvas.clipBounds
+    val first = maxOf(getLineForOffset(start), getLineForVertical(visible.top))
+    val last = minOf(getLineForOffset(end - 1), getLineForVertical(visible.bottom))
+    val path = android.graphics.Path()
+    val bounds = android.graphics.RectF()
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = stroke.ink.toArgb(); strokeWidth = thickness }
+    for (line in first..last) {
+        val left = maxOf(start, getLineStart(line))
+        val right = minOf(end, getLineVisibleEnd(line))
+        if (left >= right || tip <= left) continue
+        path.reset()
+        readerSelectionPath(left, right, path)
+        path.computeBounds(bounds, true)
+        val rtl = isRtlCharAt(left)
+        val from = if (rtl) bounds.right else bounds.left
+        val to = if (rtl) bounds.left else bounds.right
+        val progress = ((tip - left) / (right - left)).coerceAtMost(1f)
+        val y = minOf(getLineBaseline(line) + thickness, getLineBottom(line) - thickness / 2)
+        canvas.save()
+        canvas.clipPath(path)
+        canvas.drawLine(from, y, from + (to - from) * progress, y, paint)
+        canvas.restore()
+    }
 }
 
 /** 点击必须落在链接或脚注字形的行和水平范围内。 */

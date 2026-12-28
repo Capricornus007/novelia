@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +22,7 @@ import cc.novelia.app.data.catalog.providers
 import cc.novelia.app.data.model.CLOUD_DEFAULT_FOLDER_ID
 import cc.novelia.app.data.model.FavoriteFolderOrder
 import cc.novelia.app.data.model.Folder
+import cc.novelia.app.data.model.CloudShelfFilter
 import cc.novelia.app.data.network.ALL_CLOUD_FAVORITES
 import cc.novelia.app.data.network.CloudWebFilter
 import cc.novelia.app.ui.components.base.*
@@ -38,6 +40,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     grid: Boolean? = null, onToggleLayout: () -> Unit = {},
     folderOrder: FavoriteFolderOrder = FavoriteFolderOrder(), onOrderFolders: ((FavoriteFolderOrder) -> Unit)? = null,
     collapsed: Boolean = false,
+    presets: ShelfPresets? = null,
     footer: @Composable () -> Unit = {},
     folderActions: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
@@ -46,9 +49,6 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     var searchExpanded by rememberSaveable(kind) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val sources = filter.source.split(',').filter(String::isNotBlank).toSet()
-    val typeLabels = listOf("全部", "连载中", "已完结", "短篇")
-    val levelLabels = listOf("全部", "一般向", "R18")
-    val translateLabels = listOf("全部", "GPT", "Sakura")
     val count = if(kind == 0) listOf(sources.size != providers.size, filter.type != 0, filter.level != 0, filter.translate != 0).count { it } else 0
     val showControls = visible && !collapsed
     LaunchedEffect(active, showControls) {
@@ -73,14 +73,13 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                 }
             }
             if(kind == 0) ShelfSearchToggle(searchExpanded, filter.query.isNotBlank(), { searchExpanded = !searchExpanded; focus.clearFocus() }, "cloud")
-            AppIconButton({ focus.clearFocus(); onExpanded(true) }, Modifier.size(48.dp).testTag("cloud-filter-toggle").localizedSemantics { l ->
-                stateDescription = l(if(count == 0) "未设置筛选条件" else "$count 项筛选条件")
-            }) { BadgedBox(badge = { if(count > 0) Badge { Text(count.toString()) } }) { Icon(Icons.Outlined.Tune, "筛选云端收藏") } }
+            AppIconButton({ focus.clearFocus(); onExpanded(true) }, Modifier.size(48.dp).testTag("cloud-filter-toggle").semantics {
+                stateDescription = if(count == 0) "未设置筛选条件" else "$count 项筛选条件"
+            }) { FilterCountIcon(count, "筛选云端收藏") }
         }
         ShelfSearchField(searchExpanded && kind == 0, query, onQuery, onSubmit, onClearQuery, "搜索中 / 日标题或作者", "cloud")
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("cloud-results-header"), verticalAlignment = Alignment.CenterVertically) {
-            Text("${if(kind == 0) "网络小说" else "文库小说"} · $countLabel", Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ShelfResultCount("${if(kind == 0) "网络小说" else "文库小说"} · $countLabel", presets, active && showControls) { onExpanded(true) }
             Box {
                 AppTextButton({ sortMenu = true; focus.clearFocus() }, Modifier.heightIn(min = 48.dp).testTag("cloud-sort-picker"),
                     contentPadding = PaddingValues(horizontal = 8.dp)) {
@@ -94,9 +93,9 @@ import cc.novelia.app.ui.i18n.localizedSemantics
                     }
                 }
             }
-            if(grid != null) ShelfLayoutToggle(grid, onToggleLayout, "cloud")
+            if(grid != null) LayoutToggleButton(grid, onToggleLayout, Modifier.size(48.dp).testTag("cloud-layout-toggle"))
         }
-        if(kind == 0 && (count > 0 || (!searchExpanded && filter.query.isNotBlank()))) FlowRow(
+        if(presets?.selected == null && kind == 0 && (count > 0 || (!searchExpanded && filter.query.isNotBlank()))) FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("cloud-filter-summary"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if(sources.size != providers.size) ShelfFilterChip("${sources.size} 个书源", "cloud-clear-source") { onApply(kind, filter.copy(source = providers.keys.joinToString(","))) }
             if(filter.type != 0) ShelfFilterChip(typeLabels[filter.type], "cloud-clear-type") { onApply(kind, filter.copy(type = 0)) }
@@ -111,20 +110,45 @@ import cc.novelia.app.ui.i18n.localizedSemantics
         var draftType by rememberSaveable { mutableIntStateOf(filter.type) }
         var draftLevel by rememberSaveable { mutableIntStateOf(filter.level) }
         var draftTranslate by rememberSaveable { mutableIntStateOf(filter.translate) }
+        var saving by rememberSaveable { mutableStateOf(false) }
+        val draft = (presets?.current as? CloudShelfFilter)?.let {
+            it.copy(kind = draftKind, folderId = it.folderId.takeIf { draftKind == kind },
+                web = CloudWebFilter(if(draftKind == kind) query else "", draftSource, draftType, draftLevel, draftTranslate)).normalized()
+        }
+        if(saving && presets != null && draft != null) SaveShelfPresetDialog(presets, draft, { saving = false }, {
+            focus.clearFocus()
+            presets.select(draft)
+            onExpanded(false)
+        })
         ShelfFilterSheet("筛选云端收藏", "cloud", maxHeight,
+            onSave = if(draft != null) ({ saving = true }) else null,
             onDismiss = { onExpanded(false) },
             onReset = { draftKind = 0; draftSource = providers.keys.joinToString(","); draftType = 0; draftLevel = 0; draftTranslate = 0 },
             onApply = { focus.clearFocus(); onApply(draftKind, filter.copy(source = draftSource, type = draftType, level = draftLevel, translate = draftTranslate)); onExpanded(false) }) {
-            FilterOptions("小说类型", listOf("网络小说", "文库小说"), setOf(draftKind), "cloud-novel-kind", 2) { draftKind = it }
-            if(draftKind == 0) {
-                val selectedSources = draftSource.split(',').filter(String::isNotBlank).toSet()
-                WebSourceOptions(selectedSources, onChange = { selected ->
-                    draftSource = providers.keys.filter { it in selected }.joinToString(",")
-                }, modifier = Modifier.testTag("cloud-sources"), allowEmptySelection = true, tagPrefix = "cloud-source")
-                FilterOptions("连载状态", typeLabels, setOf(draftType), "cloud-type") { draftType = it }
-                FilterOptions("作品分级", levelLabels, setOf(draftLevel), "cloud-level", 3) { draftLevel = it }
-                FilterOptions("翻译来源", translateLabels, setOf(draftTranslate), "cloud-translate", 3) { draftTranslate = it }
+            CloudFilterFields(draftKind, CloudWebFilter(query, draftSource, draftType, draftLevel, draftTranslate),
+                { draftKind = it }) {
+                draftSource = it.source
+                draftType = it.type
+                draftLevel = it.level
+                draftTranslate = it.translate
             }
         }
+    }
+}
+
+private val typeLabels = listOf("全部", "连载中", "已完结", "短篇")
+private val levelLabels = listOf("全部", "一般向", "R18")
+private val translateLabels = listOf("全部", "GPT", "Sakura")
+
+@Composable internal fun CloudFilterFields(kind: Int, web: CloudWebFilter, onKind: (Int) -> Unit, onWeb: (CloudWebFilter) -> Unit) {
+    FilterOptions("小说类型", listOf("网络小说", "文库小说"), setOf(kind), "cloud-novel-kind", 2, onSelect = onKind)
+    if(kind == 0) {
+        val sources = web.source.split(',').filter(String::isNotBlank).toSet()
+        WebSourceOptions(sources, onChange = { selected ->
+            onWeb(web.copy(source = providers.keys.filter { it in selected }.joinToString(",")))
+        }, modifier = Modifier.testTag("cloud-sources"), allowEmptySelection = true, tagPrefix = "cloud-source")
+        FilterOptions("连载状态", typeLabels, setOf(web.type), "cloud-type") { onWeb(web.copy(type = it)) }
+        FilterOptions("作品分级", levelLabels, setOf(web.level), "cloud-level", 3) { onWeb(web.copy(level = it)) }
+        FilterOptions("翻译来源", translateLabels, setOf(web.translate), "cloud-translate", 3) { onWeb(web.copy(translate = it)) }
     }
 }

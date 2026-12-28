@@ -19,6 +19,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.novelia.app.data.model.ReaderBrightness
+import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.data.model.activeBrightness
 import cc.novelia.app.data.model.readingAppearance
 import cc.novelia.app.data.storage.LocalStore
@@ -30,7 +31,7 @@ internal val LocalReaderBrightness = compositionLocalOf<Float?> { null }
 internal val LocalReaderBrightnessPreview = staticCompositionLocalOf<(ReaderBrightness?) -> Unit> { {} }
 
 /** 挂在章节导航外，切章时沿用窗口亮度、光线采样和转场底色。 */
-@Composable internal fun ReaderWindowHost(store: LocalStore, bookKey: String?, content: @Composable (Modifier) -> Unit) {
+@Composable internal fun ReaderWindowHost(store: LocalStore, bookKey: String?, content: @Composable (Modifier, ReaderSettings?) -> Unit) {
     val settings = if (bookKey != null) {
         val library = store.state.collectAsStateWithLifecycle()
         val reader by remember(library, bookKey) {
@@ -39,13 +40,13 @@ internal val LocalReaderBrightnessPreview = staticCompositionLocalOf<(ReaderBrig
         reader
     } else null
     var preview by remember(bookKey) { mutableStateOf<ReaderBrightness?>(null) }
-    val brightness = settings?.let { rememberReaderBrightness(preview ?: it.activeBrightness) }
+    val brightness = settings?.let { rememberReaderBrightness(preview ?: it.activeBrightness, it.eInkMode || appReducedMotion()) }
     val backdrop = remember(settings) {
         if (settings?.nightReading == true) Modifier.background(nightReaderColors(settings.readingAppearance()).background) else Modifier
     }
     CompositionLocalProvider(LocalReaderBrightness provides brightness, LocalReaderBrightnessPreview provides { preview = it }) {
         ApplyReaderWindowBrightness(LocalContext.current.activityOrNull()?.window)
-        content(backdrop)
+        content(backdrop, settings)
     }
 }
 
@@ -57,7 +58,7 @@ internal val LocalReaderBrightnessPreview = staticCompositionLocalOf<(ReaderBrig
 }
 
 /** 仅前台监听光线；平滑照度、忽略小幅波动，再渐变窗口亮度，不触发正文重排或设置写入。 */
-@Composable private fun rememberReaderBrightness(preferences: ReaderBrightness): Float {
+@Composable private fun rememberReaderBrightness(preferences: ReaderBrightness, static: Boolean): Float {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val manager = remember(context) { context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager }
@@ -91,11 +92,12 @@ internal val LocalReaderBrightnessPreview = staticCompositionLocalOf<(ReaderBrig
     }
     val target = preferences.target(lux)
     val brightness = remember { Animatable(target) }
-    LaunchedEffect(target, preferences.mode) {
+    LaunchedEffect(target, preferences.mode, static) {
         if (target < 0 || brightness.value < 0) brightness.snapTo(target)
         else {
             if (preferences.mode == "adaptive" && lux != null) delay(500)
-            brightness.animateTo(target, tween(if (preferences.mode == "adaptive") 800 else 100))
+            if (static) brightness.snapTo(target)
+            else brightness.animateTo(target, tween(if (preferences.mode == "adaptive") 800 else 100))
         }
     }
     return brightness.value

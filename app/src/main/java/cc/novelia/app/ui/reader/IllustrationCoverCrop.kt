@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,6 +37,8 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.size.Scale
+import cc.novelia.app.ui.feedback.StickerSnackbarHost
+import coil.imageLoader
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +85,7 @@ internal suspend fun saveIllustrationCover(context: Context, store: BookCoverSto
 }
 
 @Composable internal fun IllustrationCoverCrop(bitmap: Bitmap, title: String, busy: Boolean,
-    onDismiss: () -> Unit, onConfirm: (Float) -> Unit) {
+    snackbar: SnackbarHostState, onDismiss: () -> Unit, onConfirm: (Float) -> Unit) {
     var position by rememberSaveable { mutableFloatStateOf(.5f) }
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     val rect = illustrationCoverRect(bitmap.width, bitmap.height, position)
@@ -108,6 +111,7 @@ internal suspend fun saveIllustrationCover(context: Context, store: BookCoverSto
                             srcSize = IntSize(rect.width(), rect.height()),
                             dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
                     }
+                    Box(Modifier.align(Alignment.BottomCenter)) { StickerSnackbarHost(snackbar) }
                 }
                 if (overflow > 0) {
                     Text(if (horizontal) "左右调整取景" else "上下调整取景", style = MaterialTheme.typography.labelMedium)

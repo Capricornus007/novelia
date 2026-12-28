@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -70,16 +71,18 @@ import cc.novelia.app.ui.i18n.Text
                 result = batch.copy(books = (before.books + batch.books).distinctBy { it.ref.key },
                     scanned = before.scanned + batch.scanned, unknown = before.unknown + batch.unknown)
                 cache.put(filteredKey, result!!, cacheRevision)
+                // 首个新页面已替换旧结果。后续页失败时，从刚发布的游标继续。
+                reloading = false
             }
             val batch = loadFilteredNovels(before.nextPage, filter, loadPage = { currentLoad(it, forceNetwork) },
                 enrich = { enrichAuthors(it, c, library.blockedAuthors, filter.characters.active, forceNetwork) },
                 visible = visibility::visible, onProgress = { publish(it) })
             currentCoroutineContext().ensureActive()
             publish(batch)
-            reloading = false
+            forceNetwork = false
         } catch(e: CancellationException) { throw e }
           catch(e: Exception) { failure = e; error = e.friendlyMessage() }
-        finally { loading = false; forceNetwork = false }
+        finally { loading = false }
     }
     val scroll = rememberCachedListState(cache, filteredKey)
     val reducedMotion = appReducedMotion()

@@ -7,6 +7,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Public
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,7 +36,6 @@ import cc.novelia.app.ui.i18n.Text
             try {
                 withContext(Dispatchers.IO) { c.app.bookSources.select(source) }
                 open = false
-                c.message("已切换至${source.title}")
                 if(c.session.profile.value == null) c.go("login")
             } finally { busy = false }
         }

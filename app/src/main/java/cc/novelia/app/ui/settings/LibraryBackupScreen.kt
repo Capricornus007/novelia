@@ -7,6 +7,7 @@ import cc.novelia.app.ui.account.ProfileDetailCard
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,7 +20,6 @@ import cc.novelia.app.ui.account.ProfileDetailList
 import cc.novelia.app.ui.account.ProfileToggle
 import cc.novelia.app.ui.account.ProfileSectionTitle
 import cc.novelia.app.ui.components.base.ConfirmDialog
-import cc.novelia.app.ui.components.documents.DocumentPickerFallback
 import cc.novelia.app.ui.components.documents.DocumentPickerTypes
 import cc.novelia.app.ui.components.documents.rememberOpenDocumentPicker
 import cc.novelia.app.ui.account.ProfileDetailScreen
@@ -62,7 +62,7 @@ import cc.novelia.app.ui.i18n.Text
             finally { busy = false }
         }
     }
-    val selectBackup = rememberOpenDocumentPicker(DocumentPickerTypes.Backup) { uri ->
+    val selectBackup = rememberOpenDocumentPicker(DocumentPickerTypes.Backup, c.snackbar, fallbackEnabled = !busy) { uri ->
         if (uri != null) c.action {
             busy = true; error = null
             try {
@@ -98,7 +98,6 @@ import cc.novelia.app.ui.i18n.Text
             item { ProfileDetailCard {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("选择备份后先检查内容，再确认合并。", style = MaterialTheme.typography.bodyMedium)
-                    DocumentPickerFallback(selectBackup, enabled = !busy)
                     AppOutlinedButton(onClick = { selectBackup.launch() }, enabled = !busy) { Text("选择备份并检查") }
                 }
             } }

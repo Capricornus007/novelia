@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.toggleable
 import cc.novelia.app.ui.theme.appRoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +28,8 @@ import cc.novelia.app.ui.components.base.EmptyState
 import cc.novelia.app.ui.components.base.Screen
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
+import cc.novelia.app.ui.components.base.preferenceChange
+import cc.novelia.app.ui.components.base.preferenceClick
 
 /** “我的”二级页共用内容宽度，保留系统栏、返回和电子纸翻屏行为。 */
 @Composable internal fun ProfileDetailScreen(
@@ -60,9 +63,19 @@ import cc.novelia.app.ui.i18n.Icon
 
 @Composable internal fun ProfileMenuRow(
     title: String, description: String, icon: ImageVector, onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: @Composable (() -> Unit)? = null,
+) = ProfileMenuRow(title, {
+    if(description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+}, icon, onClick, modifier, trailing)
+
+@Composable internal fun ProfileMenuRow(
+    title: String, description: @Composable () -> Unit, icon: ImageVector, onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     trailing: @Composable (() -> Unit)? = null,
 ) {
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = appRoundedCornerShape(24.dp),
+    Surface(onClick = preferenceClick(onClick), modifier = modifier.fillMaxWidth(), shape = appRoundedCornerShape(24.dp),
         color = wallpaperCardColor(MaterialTheme.colorScheme.surfaceContainerLow), contentColor = MaterialTheme.colorScheme.onSurface,
         border = profileCardBorder()) {
         Row(Modifier.heightIn(min = 80.dp).padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -70,8 +83,7 @@ import cc.novelia.app.ui.i18n.Icon
             Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                if(description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                description()
             }
             if(trailing != null) trailing()
             else Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -80,7 +92,7 @@ import cc.novelia.app.ui.i18n.Icon
 }
 
 @Composable internal fun ProfileToggle(title: String, subtitle: String, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    ProfileDetailCard(Modifier.toggleable(value, enabled = enabled, role = Role.Switch, onValueChange = onChange)) {
+    ProfileDetailCard(Modifier.toggleable(value, enabled = enabled, role = Role.Switch, onValueChange = preferenceChange(onChange))) {
         Row(Modifier.heightIn(min = 72.dp).padding(horizontal = 18.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -115,7 +127,7 @@ import cc.novelia.app.ui.i18n.Icon
     }
 }
 
-@Composable internal fun ProfileEmptyState(title: String, message: String, icon: ImageVector = Icons.Outlined.AutoStories,
+@Composable internal fun ProfileEmptyState(title: String, message: String? = null, icon: ImageVector = Icons.Outlined.AutoStories,
     action: String? = null, onAction: () -> Unit = {},
 ) {
     ProfileDetailCard { EmptyState(title, message, icon, action, onAction) }

@@ -3,11 +3,10 @@ package cc.novelia.app.ui.shelf
 import cc.novelia.app.ui.components.base.AppTextField
 import cc.novelia.app.ui.components.base.AppIconButton
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -21,6 +20,7 @@ import cc.novelia.app.ui.components.base.FilterPanelVisibility
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
+import cc.novelia.app.ui.components.base.searchClearIcon
 
 @Composable internal fun ShelfSearchToggle(
     expanded: Boolean, active: Boolean, onToggle: () -> Unit, tagPrefix: String, enabled: Boolean = true,
@@ -44,11 +44,10 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     FilterPanelVisibility(expanded) {
         AppTextField(query, onQuery, enabled = enabled, label = { Text(label) }, singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { submit() }),
+            onKeyboardAction = { submit() },
             trailingIcon = {
                 Row {
-                    if(query.isNotEmpty()) AppIconButton(onClick = onClear, enabled = enabled,
-                        modifier = Modifier.testTag("$tagPrefix-search-clear")) { Icon(Icons.Outlined.Close, "清空搜索") }
+                    searchClearIcon(query, onClear, Modifier.testTag("$tagPrefix-search-clear"), enabled)?.invoke()
                     AppIconButton(onClick = submit, enabled = enabled, modifier = Modifier.testTag("$tagPrefix-search-submit")) {
                         Icon(Icons.Outlined.Search, "搜索书架")
                     }

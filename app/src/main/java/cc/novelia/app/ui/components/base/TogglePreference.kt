@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ import cc.novelia.app.ui.i18n.localizedSemantics
 
 @Composable fun TogglePreference(title: String, subtitle: String, value: Boolean, defaultValue: Boolean?, onChange: (Boolean) -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val change = preferenceChange(onChange)
     val changed = defaultValue != null && value != defaultValue
     AppListItem(headlineContent = { Text(title) }, supportingContent = if(subtitle.isNotBlank()) ({ Text(subtitle) }) else null, trailingContent = {
         if(LocalEInkMode.current && !useSquareCorners(SquareCornerTarget.Controls)) Icon(if(value) Icons.Outlined.ToggleOn else Icons.Outlined.ToggleOff, null, Modifier.size(48.dp),
@@ -38,5 +40,5 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             uncheckedBorderColor = if(changed) scheme.primary else scheme.outlineVariant))
     }, modifier = Modifier.heightIn(min = 48.dp).localizedSemantics { l ->
         if(defaultValue != null) stateDescription = l("${if(changed) "已修改" else "与默认一致"}，默认${if(defaultValue) "开启" else "关闭"}")
-    }.toggleable(value = value, role = Role.Switch, onValueChange = onChange))
+    }.toggleable(value = value, role = Role.Switch, onValueChange = change))
 }

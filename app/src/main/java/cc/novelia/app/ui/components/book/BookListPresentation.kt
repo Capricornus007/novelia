@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.novelia.app.data.model.BookCard
 import cc.novelia.app.data.model.CloudFolders
+import cc.novelia.app.data.model.LibraryState
 import cc.novelia.app.data.model.Position
 import cc.novelia.app.data.model.SavedBook
 import cc.novelia.app.data.model.PendingAction
@@ -22,48 +23,30 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.floor
-import cc.novelia.app.data.model.withKnownChapter
+import cc.novelia.app.data.library.bookProgress
 
 /** progress 为 0 表示零进度，null 表示无法确定数值；已有历史但未解析章号时仍保留文字提示。 */
 internal data class BookRowStatus(
     val progress: Float? = 0f,
     val progressLabel: String = "未读",
     val updateLabel: String? = null,
+    val compactProgressLabel: String = progressLabel,
 )
 
 /**
- * 书架按已到达的章节计算进度，与云端记录使用同一口径；章内锚点仅用于恢复阅读。
+ * 在线书按已到达的章节计算。已定位的本地书按章内段落估算，不把刚进入末章显示为读完。
  * 云端只能提供到达的章节，按账号隔离后再与本地记录比较，preferCloud 可要求优先展示。
  * 云端时间为秒，本地 Position.updatedAt 为毫秒；比较时统一单位，未知云端进度不视为未读。
  */
 internal fun bookRowStatus(book: BookCard, saved: SavedBook?, position: Position?, update: BookUpdateInfo?, account: String? = null, preferCloud: Boolean = false): BookRowStatus {
-    val savedCloud = saved?.book?.cloudReading?.takeIf { it.account == account }
-    val cloudRecord = book.cloudReading?.takeIf { it.account == account }?.withKnownChapter(savedCloud) ?: savedCloud
-    val cloud = cloudRecord?.takeIf { it.hasHistory }
-    val unknownCloud = account != null && book.ref.isWebNovel && cloudRecord?.chapterResolved != true && cloud == null && position == null
-    val useCloud = cloud != null && (preferCloud || position == null || (cloud.lastReadAt ?: 0) > position.updatedAt / 1000 ||
-        (cloud.lastReadAt == null && (cloud.chapterIndex ?: -1) > (position.chapterIndex ?: -1)))
-    val count = maxOf(book.total, saved?.book?.total ?: 0, position?.chapterCount ?: 0)
-    val chapter = position?.chapterIndex
-    val newChapters = (update?.newChapters ?: 0).coerceAtLeast(0)
-    val finished = saved?.status == "读完" && !(preferCloud && useCloud) && newChapters == 0 &&
-        (position?.chapterCount == null || position.chapterCount >= count)
-    // 云端记录到达的章节，文字与进度填充均采用同一从 1 开始的章号。
-    val cloudChapter = cloud?.chapterIndex?.takeIf { it >= 0 && it < (cloud.chapterCount ?: 0) }?.plus(1)
-    val progress = when {
-        finished -> 1f
-        useCloud -> cloudChapter?.let { it.toFloat() / maxOf(count, cloud?.chapterCount ?: 0) }
-        saved?.status == "读完" && position == null && newChapters > 0 && count > 0 -> (count - newChapters).coerceAtLeast(0).toFloat() / count
-        unknownCloud -> null
-        position == null -> 0f
-        chapter == null || chapter < 0 || count <= 0 || chapter >= count -> null
-        else -> ((chapter + 1).toFloat() / count).coerceIn(0f, 1f)
-    }
+    val (progress, finished, useCloud, cloudChapter, unknownCloud, localFraction) =
+        bookProgress(book, saved, position, update, account, preferCloud)
     val label = when {
         finished -> "已读 100%"
         useCloud -> cloudChapter?.let { "读到第 $it 章" } ?: "有阅读记录"
         unknownCloud && progress == null -> "云端进度待同步"
         position == null && progress == 0f -> "未读"
+        localFraction != null -> if(localFraction < .01f) "阅读中" else "已读约 ${(localFraction * 100).toInt()}%"
         progress == null -> "继续阅读"
         else -> "已读 ${floor(progress * 100).toInt().coerceIn(0, 100)}%"
     }
@@ -74,7 +57,13 @@ internal fun bookRowStatus(book: BookCard, saved: SavedBook?, position: Position
         saved?.hasUpdates == true || update?.hasChanges == true -> "有更新"
         else -> null
     }
-    return BookRowStatus(progress, label, updates)
+    val compact = when {
+        progress == null || progress == 0f -> label
+        localFraction != null && localFraction < .01f -> label
+        localFraction != null -> "约 ${(progress * 100).toInt()}%"
+        else -> "${(progress * 100).toInt()}%"
+    }
+    return BookRowStatus(progress, label, updates, compact)
 }
 
 internal fun bookUpdateDate(epochSeconds: Long?, zone: ZoneId = ZoneId.systemDefault()): String? =
@@ -105,28 +94,32 @@ internal data class BookListPresentation(
 
 internal val LocalBookListPresentation = compositionLocalOf { BookListPresentation() }
 
+private data class BookListInputs(
+    val books: List<SavedBook>, val positions: Map<String, Position>,
+    val updates: Map<String, BookUpdateInfo>, val pending: List<PendingAction>,
+)
+
+private fun LibraryState.bookListInputs() = BookListInputs(books, positions, bookUpdates, pending)
+
 @Composable internal fun rememberBookListPresentation(c: AppController): BookListPresentation {
     val profile by c.session.profile.collectAsStateWithLifecycle()
     val cloudFolders = rememberCloudFavoriteFolders(c)
-    val source = remember(c.store) {
-        c.store.state.map { BookListPresentation(it.books.associateBy { saved -> saved.book.ref.key }, it.positions, it.bookUpdates, pending = it.pending) }
-            .distinctUntilChanged()
-    }
-    val presentation by source.collectAsStateWithLifecycle(initialValue = remember(c.store) {
-        c.store.state.value.let { BookListPresentation(it.books.associateBy { saved -> saved.book.ref.key }, it.positions, it.bookUpdates, pending = it.pending) }
-    })
-    val legacyLocalPositions = remember(c.store, presentation.books, presentation.positions) {
+    // 先筛掉布局偏好等无关变动，避免切换视图或仅更新进度时重新索引整个书库。
+    val source = remember(c.store) { c.store.state.map { it.bookListInputs() }.distinctUntilChanged() }
+    val inputs by source.collectAsStateWithLifecycle(initialValue = remember(c.store) { c.store.state.value.bookListInputs() })
+    val books = remember(inputs.books) { inputs.books.associateBy { it.book.ref.key } }
+    val legacyLocalPositions = remember(c.store, books, inputs.positions) {
         c.store.state.value.localReadingProgressCandidates()
     }
     LaunchedEffect(c.store, legacyLocalPositions) {
         c.store.restoreLocalReadingProgress(legacyLocalPositions)
     }
-    LaunchedEffect(c.store, presentation.books, presentation.positions, presentation.updates, profile?.username) {
+    LaunchedEffect(c.store, books, inputs.positions, inputs.updates, profile?.username) {
         withContext(Dispatchers.IO) {
             c.store.update { it.acknowledgeCompletedBookUpdates(profile?.username) }
         }
     }
-    return remember(presentation, profile?.username, cloudFolders) {
-        presentation.copy(account = profile?.username, cloudFolders = cloudFolders)
+    return remember(inputs, profile?.username, cloudFolders) {
+        BookListPresentation(books, inputs.positions, inputs.updates, profile?.username, inputs.pending, cloudFolders)
     }
 }

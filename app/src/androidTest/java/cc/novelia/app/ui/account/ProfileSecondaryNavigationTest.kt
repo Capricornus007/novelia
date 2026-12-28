@@ -12,6 +12,18 @@ import org.junit.Test
 class ProfileSecondaryNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun personalGlossaryOpensTheDirectoryFromInsideFileTools() {
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("我的").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("我的").performClick()
+        compose.onNodeWithTag("profile-list").performScrollToNode(hasTestTag("profile-tools"))
+        compose.onNodeWithTag("profile-tools").performClick()
+        compose.onNodeWithText("个人术语表").performClick()
+        compose.onNodeWithText("本地术语表").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("文件工具").assertIsDisplayed()
+        compose.onNodeWithText("EPUB 转 TXT").assertIsDisplayed()
+    }
+
     @Test fun secondaryPagesKeepTheirActionsAndBothSyncEntrancesShareOnePage() {
         compose.waitUntil(15_000) { compose.onAllNodesWithText("我的").fetchSemanticsNodes().isNotEmpty() }
         val app = compose.activity.application as NoveliaApplication
@@ -20,12 +32,12 @@ class ProfileSecondaryNavigationTest {
             compose.runOnIdle { app.store.update { it.copy(theme = "light", reducedMotion = true, reader = it.reader.copy(eInkMode = false)) } }
             compose.onNodeWithText("我的").performClick()
             val pages = listOf(
-                Triple("history", "阅读历史", "历史来源"),
+                Triple("history", "阅读历史", "此设备"),
                 Triple("downloads", "下载管理", "批量操作"),
                 Triple("updates", "书架更新", "检查更新"),
                 Triple("notes", "书签与笔记", "全部书籍"),
                 Triple("tools", "文件工具", "个人术语表"),
-                Triple("reading-stats", "阅读统计", "记录阅读时长"),
+                Triple("reading-stats", "阅读统计", "今日阅读"),
                 Triple("blocked", "屏蔽管理", "添加用户"),
                 Triple("backup", "阅读资料备份", "导出备份"),
                 Triple("about", "帮助与关于", "Novelia"),

@@ -1,5 +1,7 @@
 package cc.novelia.app.ui.theme
 
+import cc.novelia.app.data.model.LanguageFonts
+import cc.novelia.app.data.model.withInterfaceDefaults
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -109,7 +111,7 @@ internal fun readerColors(theme: String, appColors: ColorScheme): ReaderColors =
     }
 }
 
-/** 夜间阅读的主题作用域包括正文、目录及所有后续弹层，不改变应用主题。 */
+/** 为阅读器提供夜间默认配色。展开的批注面板单独使用 App 配色。 */
 @Composable internal fun ReaderNightTheme(enabled: Boolean, eInk: Boolean = false, content: @Composable () -> Unit) {
     val colors = when {
         enabled -> DarkColors
@@ -130,6 +132,36 @@ internal fun readerColors(theme: String, appColors: ColorScheme): ReaderColors =
     }
 }
 
+/** 正文旁的批注浮层使用当前阅读器的工具栏底色与文字色。 */
+@Composable internal fun ReaderAnnotationTheme(reader: ReaderColors, content: @Composable () -> Unit) {
+    val base = MaterialTheme.colorScheme
+    val scheme = remember(reader, base) {
+        if (reader == ReaderMonochromeColors) MonochromeColors else {
+            val paper = reader.toolbar
+            val ink = legible(reader.foreground, paper, paper)
+            val raised = lerp(paper, ink, .07f)
+            val buttonInk = legible(ink, paper, raised)
+            base.copy(background = paper, onBackground = ink, surface = paper, onSurface = ink,
+                surfaceTint = paper, surfaceVariant = raised, onSurfaceVariant = buttonInk,
+                surfaceContainerLowest = paper, surfaceContainerLow = paper, surfaceContainer = paper,
+                surfaceContainerHigh = raised, surfaceContainerHighest = raised,
+                primary = buttonInk, onPrimary = paper, primaryContainer = raised, onPrimaryContainer = buttonInk,
+                secondary = buttonInk, onSecondary = paper, secondaryContainer = raised, onSecondaryContainer = buttonInk,
+                outline = lerp(paper, ink, .60f), outlineVariant = lerp(paper, ink, .30f),
+                error = legible(base.error, paper, raised))
+        }
+    }
+    AnnotationPanelTheme(scheme) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
+    }
+}
+
+@Composable internal fun AnnotationPanelTheme(colors: ColorScheme, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = colors) {
+        AppInteractionMode(LocalEInkMode.current, appReducedMotion(), content)
+    }
+}
+
 internal fun baseAppColors(dark: Boolean, amoled: Boolean) = when {
     !dark -> LightColors
     amoled -> AmoledColors
@@ -145,6 +177,7 @@ internal fun appColorScheme(monochrome: Boolean, preset: ThemePreset?, dark: Boo
 @Composable fun NoveliaTheme(theme: String, squareCorners: Boolean = false, amoledBlack: Boolean = false,
     preset: ThemePreset? = null, imageFile: File? = null, squareCornerTargets: Set<SquareCornerTarget> = SquareCornerTarget.defaults,
     eInk: Boolean = LocalEInkMode.current, reducedMotion: Boolean = LocalReducedMotion.current,
+    interfaceFonts: LanguageFonts = LocalInterfaceFonts.current,
     content: @Composable () -> Unit) {
     val dark = theme == "dark" || (theme == "system" && isSystemInDarkTheme())
     val monochrome = theme == MONOCHROME_APP_THEME
@@ -159,14 +192,34 @@ internal fun appColorScheme(monochrome: Boolean, preset: ThemePreset?, dark: Boo
     val activity = LocalContext.current.activityOrNull()
     SideEffect { activity?.let { WindowCompat.getInsetsController(it.window, view).apply { isAppearanceLightStatusBars = lightBars; isAppearanceLightNavigationBars = lightBars } } }
     val activeCorners = if(squareCorners) squareCornerTargets else emptySet()
-    CompositionLocalProvider(LocalSquareCornerTargets provides activeCorners, LocalAmoledBlack provides black,
+    val effectiveFonts = remember(interfaceFonts) { interfaceFonts.withInterfaceDefaults() }
+    val faces = rememberLanguageFaces(effectiveFonts)
+    CompositionLocalProvider(LocalInterfaceFonts provides effectiveFonts, LocalInterfaceFaces provides faces,
+        LocalSquareCornerTargets provides activeCorners, LocalAmoledBlack provides black,
         LocalAppDark provides dark, LocalThemePreset provides custom, LocalThemeWallpaper provides wallpaper) {
-        MaterialTheme(colorScheme = colors, shapes = if(SquareCornerTarget.Cards in activeCorners) SquareShapes else DefaultShapes, typography = Typography(
-            headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
-            titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 30.sp),
-            bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 26.sp), bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 22.sp)
-        )) {
+        val typography = remember(faces.chinese.family) {
+            val base = Typography(
+                headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
+                titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 30.sp),
+                bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 26.sp),
+                bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 22.sp)
+            )
+            if (faces.chinese.isSystemDefault) base else base.withFamily(faces.chinese.family)
+        }
+        MaterialTheme(colorScheme = colors, shapes = if(SquareCornerTarget.Cards in activeCorners) SquareShapes else DefaultShapes, typography = typography) {
             AppInteractionMode(eInk, reducedMotion, content)
         }
     }
+}
+
+
+private fun Typography.withFamily(family: FontFamily): Typography {
+    fun TextStyle.applyFamily() = copy(fontFamily = family)
+    return copy(
+        displayLarge = displayLarge.applyFamily(), displayMedium = displayMedium.applyFamily(), displaySmall = displaySmall.applyFamily(),
+        headlineLarge = headlineLarge.applyFamily(), headlineMedium = headlineMedium.applyFamily(), headlineSmall = headlineSmall.applyFamily(),
+        titleLarge = titleLarge.applyFamily(), titleMedium = titleMedium.applyFamily(), titleSmall = titleSmall.applyFamily(),
+        bodyLarge = bodyLarge.applyFamily(), bodyMedium = bodyMedium.applyFamily(), bodySmall = bodySmall.applyFamily(),
+        labelLarge = labelLarge.applyFamily(), labelMedium = labelMedium.applyFamily(), labelSmall = labelSmall.applyFamily(),
+    )
 }

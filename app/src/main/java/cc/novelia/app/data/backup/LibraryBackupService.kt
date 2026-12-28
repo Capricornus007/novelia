@@ -3,6 +3,7 @@ package cc.novelia.app.data.backup
 import cc.novelia.app.data.catalog.KeywordStore
 import cc.novelia.app.data.model.BookRef
 import cc.novelia.app.data.model.LibraryState
+import cc.novelia.app.data.model.hasReferenceHistory
 import cc.novelia.app.data.model.LocalDocument
 import cc.novelia.app.data.storage.LocalStore
 import cc.novelia.app.data.storage.appJson
@@ -72,7 +73,15 @@ class LibraryBackupService(private val store: LocalStore, private val keywords: 
             if (saved.book.ref.isLocal) saved.copy(book = saved.book.copy(cover = null)) else saved
         })
         val vocabulary = keywords.exportLibrary()
-        val version = if (portable.themePresets.images.isEmpty()) 1 else 2
+        val version = when {
+            portable.hasReferenceHistory() -> 7
+            portable.readerReferences.isNotEmpty() -> 6
+            portable.localGlossaries.isNotEmpty() -> 5
+            portable.glossaryDrafts.isNotEmpty() -> 4
+            portable.notes.any { it.segments.isNotEmpty() } -> 3
+            portable.themePresets.images.isNotEmpty() -> 2
+            else -> 1
+        }
         val manifest = LibraryBackupManifest("novelia-library", version, System.currentTimeMillis(), portable, documents,
             missing, includeOriginals, vocabulary.entries, files.mapValues { LibraryBackupArchive.digest(it.value) { work.ensureActive() } }, vocabulary.categories)
         LibraryBackupArchive.write(output, manifest, files) { work.ensureActive() }
@@ -252,9 +261,15 @@ internal fun remapBackupLibrary(source: LibraryState, localIds: Map<String, Stri
         },
         positions = source.positions.mapKeys { key(it.key) }, notes = source.notes.map { it.copy(key = key(it.key)) },
         readingHistory = source.readingHistory.mapKeys { key(it.key) }.mapValues { (_, entry) -> entry.copy(bookKey = key(entry.bookKey)) },
-        readingStatistics = source.readingStatistics.copy(days = source.readingStatistics.days.mapValues { (_, books) -> books.mapKeys { key(it.key) } }),
+        readingStatistics = source.readingStatistics.copy(
+            days = source.readingStatistics.days.mapValues { (_, books) -> books.mapKeys { key(it.key) } },
+            finished = source.readingStatistics.finished.mapValues { (_, books) -> books.mapKeys { key(it.key) } }),
         bookSettings = source.bookSettings.mapKeys { key(it.key) }, personalGlossaries = source.personalGlossaries.mapKeys { key(it.key) },
+        glossaryDrafts = source.glossaryDrafts.mapKeys { key(it.key) },
+        localGlossaries = source.localGlossaries.mapKeys { key(it.key) },
+        readerReferences = source.readerReferences.mapKeys { key(it.key) },
         epubTocIncludeUnlisted = source.epubTocIncludeUnlisted.mapKeys { key(it.key) },
+        epubTocByReadingOrder = source.epubTocByReadingOrder.mapKeys { key(it.key) },
         blockedBooks = source.blockedBooks.map(::key).toSet(),
         downloadLinks = source.downloadLinks.map { it.copy(localBook = BookRef.fromKey(key(it.localBook.key))) }
     )

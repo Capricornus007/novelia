@@ -12,8 +12,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Colorize
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import cc.novelia.app.ui.account.ProfileDetailCard
 import cc.novelia.app.ui.components.base.AppSlider
 import cc.novelia.app.ui.theme.themeRgb
+import cc.novelia.app.ui.theme.appReducedMotion
 import kotlin.math.roundToInt
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
@@ -35,10 +38,12 @@ internal val lightSwatches = listOf(0xFFFFFFL, 0xF1F4EC, 0xF7EDDA, 0xE2F1EF, 0xE
 internal val darkSwatches = listOf(0x101512L, 0x232524, 0x2A241B, 0x172C2C, 0x1D2537, 0x32232D)
 
 @Composable internal fun ThemeChoice(options: List<String>, selected: Int, choose: (Int) -> Unit) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, label ->
-            SegmentedButton(index == selected, onClick = { choose(index) },
-                shape = appControlShape(SegmentedButtonDefaults.itemShape(index, options.size)), label = { Text(label) })
+    key(if(appReducedMotion()) selected else -1) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, label ->
+                SegmentedButton(index == selected, onClick = { choose(index) },
+                    shape = appControlShape(SegmentedButtonDefaults.itemShape(index, options.size)), label = { Text(label) })
+            }
         }
     }
 }

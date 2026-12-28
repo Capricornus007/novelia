@@ -20,6 +20,7 @@ internal const val UNAVAILABLE_EPUB_CHAPTER_TEXT = "此章节使用当前阅读�
     val links: Map<String, EpubLinkTarget> = emptyMap(),
     val anchors: Map<String, Int> = emptyMap(),
     val imageDescriptions: Map<Int, String> = emptyMap(),
+    val languages: Map<Int, FontLanguage> = emptyMap(),
 )
 
 @Serializable data class LocalChapter(val id: String, val title: String, val paragraphs: List<String>,
@@ -27,7 +28,9 @@ internal const val UNAVAILABLE_EPUB_CHAPTER_TEXT = "此章节使用当前阅读�
     val epubContentVersion: Int = 0,
     val downloadMode: String? = null,
     /** 仅保存在 EPUB 章节目录中；null 表示尚未建立索引。 */
-    val illustrationParagraphs: List<Int>? = null)
+    val illustrationParagraphs: List<Int>? = null,
+    /** 轻量目录已收录本文件内多个目录项的锚点。 */
+    val tocAnchorsIndexed: Boolean = false)
 
 private val localImageMarker = Regex("novelia-image:([a-f0-9]{64})")
 internal fun String.localImageId(): String? = localImageMarker.matchEntire(this)?.groupValues?.get(1)
@@ -58,7 +61,12 @@ fun LocalChapter.toReaderChapter(novelTitle: String? = null, prevId: String? = n
     val epubNavigationIds: List<String> = emptyList(),
     val epubNavigation: List<EpubNavigationEntry> = emptyList(),
     /** null 表示旧索引尚未读取作者元数据。 */
-    val authors: List<String>? = null)
+    val authors: List<String>? = null,
+    /** 续文和插图仍使用自己的文件 ID，阅读时归入此处指定的目录章。 */
+    val epubContinuations: Map<String, String> = emptyMap()) {
+    // 随不可变目录快照创建，复制目录后自动失效。委托字段不写入备份与清单。
+    internal val chaptersById by lazy { chapters.associateBy { it.id } }
+}
 
 internal fun LocalDocument.readingOrderToc(): List<TocItem> = chapters.mapIndexed { index, chapter ->
     TocItem(chapter.title.ifBlank { "第 ${index + 1} 节" }, chapterId = chapter.id,
@@ -169,7 +177,11 @@ internal fun LocalDocument.navigationWithUnlisted(readingOrder: List<TocItem>, n
         addAll(unlistedByPrecedingEntry[-1].orEmpty())
         navigation.forEachIndexed { index, item ->
             add(item)
-            unlistedByPrecedingEntry[index]?.forEach { add(it.copy(depth = item.depth)) }
+            unlistedByPrecedingEntry[index]?.let { extra ->
+                // 在可点击的父项与其小节之间插入续页时，保留小节的父级。
+                val depth = maxOf(item.depth, navigation.getOrNull(index + 1)?.depth ?: 0)
+                extra.forEach { add(it.copy(depth = depth)) }
+            }
         }
     }
 }

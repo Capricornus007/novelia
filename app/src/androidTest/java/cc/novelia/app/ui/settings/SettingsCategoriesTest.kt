@@ -6,6 +6,7 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
@@ -14,9 +15,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
 import cc.novelia.app.NoveliaApplication
+import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.data.model.ShelfGridStyle
 import cc.novelia.app.ui.components.documents.DocumentPickerTypes
+import cc.novelia.app.ui.feedback.StickerSnackbarHost
 import cc.novelia.app.ui.navigation.AppController
+import cc.novelia.app.ui.reader.ReaderFontDialog
 import cc.novelia.app.ui.saveTestScreenshot
 import cc.novelia.app.ui.theme.NoveliaTheme
 import kotlinx.coroutines.runBlocking
@@ -27,11 +31,47 @@ import org.junit.Assert.*
 class SettingsCategoriesTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun cancelledKeywordImportCanShowAllFilesOrDismissTheHint() {
+    @Test fun searchLocatesAnApplicationSettingWithoutTogglingIt() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as NoveliaApplication
         runBlocking { app.initialization.await() }
-        val requestedTypes = mutableListOf<List<*>>()
-        val picker = object : ActivityResultRegistryOwner {
+        val before = app.store.state.value.reducedMotion
+        compose.setContent { NoveliaTheme("light") {
+            SettingsScreen(AppController(app, rememberNavController(), rememberCoroutineScope(), remember { SnackbarHostState() }))
+        } }
+        compose.onNodeWithText("搜索设置").assertIsDisplayed()
+        compose.onNodeWithTag("settings-query").assertIsDisplayed()
+        compose.onNodeWithTag("settings-query").performTextInput("不存在的设置")
+        compose.onNodeWithText("未找到相关设置", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("外观与操作").assertDoesNotExist()
+        compose.onNodeWithContentDescription("清空设置搜索").performClick()
+        compose.onNodeWithText("外观与操作").assertIsDisplayed()
+        compose.onNodeWithTag("settings-query").performTextInput("动画")
+        compose.onNodeWithTag("setting-result-motion").performClick()
+        compose.onNodeWithTag("settings-page-APPEARANCE").assertIsDisplayed()
+        compose.onNodeWithText("减少动态效果").assertIsDisplayed()
+        assertEquals(before, app.store.state.value.reducedMotion)
+    }
+
+    @Test fun searchOpensTheExpandedSpeechControlAndCanFindAnotherPreference() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as NoveliaApplication
+        runBlocking { app.initialization.await() }
+        compose.setContent { NoveliaTheme("light") {
+            SettingsScreen(AppController(app, rememberNavController(), rememberCoroutineScope(), remember { SnackbarHostState() }))
+        } }
+        compose.onNodeWithText("搜索设置").assertIsDisplayed()
+        compose.onNodeWithTag("settings-query").assertIsDisplayed()
+        compose.onNodeWithTag("settings-query").performTextInput("语速")
+        compose.onNodeWithTag("setting-result-speed").performClick()
+        compose.onNodeWithText("正在修改默认设置").assertIsDisplayed()
+        compose.onNodeWithText("朗读速度", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("搜索阅读偏好").assertIsDisplayed()
+        compose.onNodeWithTag("settings-query").performTextInput("音量")
+        compose.onNodeWithTag("setting-result-volume").performClick()
+        compose.onNodeWithText("音量键翻页").assertIsDisplayed()
+    }
+
+    private fun cancellingPicker(requestedTypes: MutableList<List<*>>) =
+        object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
                     requestedTypes.add((input as Array<*>).toList())
@@ -39,21 +79,57 @@ class SettingsCategoriesTest {
                 }
             }
         }
-        compose.setContent { NoveliaTheme("light") {
+
+    @Test fun cancelledKeywordImportCanShowAllFilesOrDismissTheHint() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as NoveliaApplication
+        runBlocking { app.initialization.await() }
+        val requestedTypes = mutableListOf<List<*>>()
+        val picker = cancellingPicker(requestedTypes)
+        compose.setContent { NoveliaTheme("light", reducedMotion = true) {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                SettingsScreen(AppController(app, rememberNavController(), rememberCoroutineScope(), remember { SnackbarHostState() }), "KEYWORDS")
+                val snackbar = remember { SnackbarHostState() }
+                // 与应用根布局相同，由外层 Scaffold 为悬浮提示预留系统导航区。
+                Scaffold(snackbarHost = { StickerSnackbarHost(snackbar) }) { _ ->
+                    SettingsScreen(AppController(app, rememberNavController(), rememberCoroutineScope(), snackbar), "KEYWORDS")
+                }
             }
         } }
         compose.onNodeWithText("未选择文件").assertDoesNotExist()
-        option("导入标签库").performClick()
-        option("显示所有文件").assertIsDisplayed()
+        val row = option("导入标签库")
+        val original = row.getUnclippedBoundsInRoot()
+        row.performClick()
+        val action = compose.onNode(hasText("显示所有文件") and hasAnyAncestor(hasTestTag("app-snackbar")))
+        action.assertIsDisplayed()
+        assertEquals(original, row.getUnclippedBoundsInRoot())
         saveTestScreenshot("keyword-settings-import-fallback.png")
-        compose.onNodeWithContentDescription("关闭导入提示").performClick()
+        compose.onNodeWithContentDescription("关闭提示").performClick()
         compose.onNodeWithText("显示所有文件").assertDoesNotExist()
-        option("导入标签库").performClick()
-        option("显示所有文件").performClick()
+        row.performClick()
+        action.performClick()
         compose.onNodeWithText("未选择文件").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(DocumentPickerTypes.Json, DocumentPickerTypes.Json, listOf("*/*")), requestedTypes) }
+    }
+
+    @Test fun cancelledFontImportUsesTheDialogSnackbarAndOnlyRelaxesTheNextSelection() {
+        val requestedTypes = mutableListOf<List<*>>()
+        val picker = cancellingPicker(requestedTypes)
+        compose.setContent { NoveliaTheme("dark", reducedMotion = true) {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                ReaderFontDialog(ReaderSettings(), null, {}) {}
+            }
+        } }
+        val button = compose.onNodeWithTag("reader-font-import")
+        button.performClick()
+        val hint = compose.onNodeWithTag("app-snackbar").assertIsDisplayed()
+        assertTrue(hint.getUnclippedBoundsInRoot().bottom <= button.getUnclippedBoundsInRoot().top)
+        compose.onNodeWithText("显示所有文件").performClick()
+        hint.assertDoesNotExist()
+        button.performClick()
+        hint.assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(DocumentPickerTypes.Fonts, listOf("*/*"), DocumentPickerTypes.Fonts), requestedTypes) }
+        compose.mainClock.advanceTimeBy(11_000)
+        hint.assertDoesNotExist()
+        button.assertIsDisplayed().assertIsEnabled()
     }
 
     @Test fun bookDownloadSettingUpdatesRunningDispatcherAndSurvivesRecreation() {
@@ -116,6 +192,22 @@ class SettingsCategoriesTest {
         }
     }
 
+    @Test fun appearanceOffersOneMotionPreference() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as NoveliaApplication
+        runBlocking { app.initialization.await() }
+        val original = app.store.state.value.reducedMotion
+        try {
+            compose.setContent { NoveliaTheme("light") {
+                SettingsScreen(AppController(app, rememberNavController(), rememberCoroutineScope(), remember { SnackbarHostState() }), "APPEARANCE")
+            } }
+            option("减少动态效果").performClick()
+            compose.onNodeWithText("输入框文字动效").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(!original, app.store.state.value.reducedMotion) }
+        } finally {
+            app.store.update { it.copy(reducedMotion = original) }
+        }
+    }
+
     @Test fun automaticReadingSettingPreservesLegacyProtectionAndOffersExplicitBatchRestore() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as NoveliaApplication
         runBlocking { app.initialization.await() }
@@ -156,7 +248,7 @@ class SettingsCategoriesTest {
             SettingsScreen(AppController(app, rememberNavController(), rememberCoroutineScope(), remember { SnackbarHostState() }))
         } }
         compose.onNodeWithText("阅读与朗读").assertIsDisplayed()
-        compose.onNodeWithText("默认阅读偏好").assertDoesNotExist()
+        compose.onNode(hasText("默认阅读偏好") and !hasAnyAncestor(hasTestTag("recent-settings"))).assertDoesNotExist()
         saveTestScreenshot("problem-settings-categories.png")
         option("网络与同步").performClick()
         option("书源线路").assertIsDisplayed()

@@ -11,10 +11,11 @@ import cc.novelia.app.data.cache.MetadataCache
 import cc.novelia.app.data.cache.OfflineBookDetails
 import cc.novelia.app.data.cache.WeightedMemoryCache
 import cc.novelia.app.data.chapters.ChapterRequests
+import cc.novelia.app.data.chapters.ChapterCacheKey
+import cc.novelia.app.data.chapters.ChapterCheckpoint
 import cc.novelia.app.data.chapters.clearChapterFreshness
 import cc.novelia.app.data.documents.DocumentHashIndex
 import cc.novelia.app.data.documents.DocumentStorage
-import cc.novelia.app.data.library.withoutBook
 import cc.novelia.app.data.library.LocalSeriesEdits
 import cc.novelia.app.data.library.withEditedLocalSeries
 import cc.novelia.app.data.library.withMountedVolumeReadingStatuses
@@ -137,6 +138,36 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     private val mutableChapterCacheRevision = MutableStateFlow(0L)
     val chapterCacheRevision = mutableChapterCacheRevision.asStateFlow()
     val chapterRequests = ChapterRequests(this)
+    private val chapterTasks by lazy { File(context.noBackupFilesDir, "chapter-tasks") }
+
+    // 账号和书源只参与文件名摘要。重启后用当前登录绑定重新发起请求，绝不复用旧会话。
+    private fun taskFile(key: ChapterCacheKey): File {
+        val identity = key.binding.source + ":" + (key.binding.account?.let { "account:$it" } ?: "guest")
+        return File(chapterTasks, hashName(key.book.key) + "-" + hashName(identity) + ".json")
+    }
+
+    internal fun pendingChapters(key: ChapterCacheKey, generation: ChapterCacheGeneration): ChapterCheckpoint? =
+        withChapterCacheGeneration(key.book, generation) {
+            runCatching {
+                val text = AtomicFile(taskFile(key)).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+                appJson.decodeFromString<ChapterCheckpoint>(text)
+            }.getOrNull()
+        }
+
+    internal fun savePendingChapters(key: ChapterCacheKey, generation: ChapterCacheGeneration, plan: ChapterCheckpoint?) {
+        withChapterCacheGeneration(key.book, generation) {
+            val file = taskFile(key)
+            if(plan == null) AtomicFile(file).delete()
+            else atomicText(file, appJson.encodeToString(plan))
+        } ?: throw kotlinx.coroutines.CancellationException("缓存已清理")
+    }
+
+    private fun clearChapterTasks(ref: BookRef?) {
+        val prefix = ref?.let { hashName(it.key) + "-" }
+        chapterTasks.listFiles().orEmpty().filter { prefix == null || it.name.startsWith(prefix) }.forEach {
+            check(it.delete() || !it.exists()) { "未能清理离线任务，请重试" }
+        }
+    }
 
     /**
      * 在同一把锁内读取、变换并发布状态，防止并发操作基于旧快照覆盖彼此。
@@ -259,29 +290,18 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     internal fun invalidateDocumentCatalog() = synchronized(documentLock) { importCatalogReady = false }
 
     fun saveBook(book: BookCard, folder: String = "默认收藏") = update { it.withSavedBook(book, folder) }
-    fun removeBook(ref: BookRef) = update { it.withoutBook(ref) }
     /** 仅书架主动移除入口遵循清理偏好，导入回滚和普通关系调整不触发它。 */
-    suspend fun removeShelfBook(ref: BookRef): Boolean = withContext(Dispatchers.IO) {
-        downloadedBookLock.withLock {
-            documentImportLock.withLock {
-                check(recoveryIssue.value == null) { "本地资料已保护，请先前往资料备份与恢复" }
-                val deleteCopy = ref.isLocal && state.value.deleteLocalCopyOnShelfRemoval
-                removeBook(ref)
-                if(deleteCopy) {
-                    flush()
-                    removeDocument(ref.id)
-                }
-                deleteCopy
-            }
-        }
-    }
+    suspend fun removeShelfBook(ref: BookRef, deleteCopyConfirmed: Boolean = false): Boolean =
+        ref in removeShelfBooks(setOf(ref), deleteCopyConfirmed)
     /** 批量书架操作只提交一次关系变更，返回因清理偏好而删除副本的书目。 */
-    suspend fun removeShelfBooks(refs: Set<BookRef>): Set<BookRef> = withContext(Dispatchers.IO) {
+    suspend fun removeShelfBooks(refs: Set<BookRef>, deleteCopiesConfirmed: Boolean = false): Set<BookRef> = withContext(Dispatchers.IO) {
         downloadedBookLock.withLock {
             documentImportLock.withLock {
                 check(recoveryIssue.value == null) { "本地资料已保护，请先前往资料备份与恢复" }
                 val selected = state.value.books.filter { it.book.ref in refs }.map { it.book.ref }.toSet()
                 val copies = if(state.value.deleteLocalCopyOnShelfRemoval) selected.filter { it.isLocal }.toSet() else emptySet()
+                // 等待锁期间清理偏好可能改变，不能把普通移出升级为未确认的文件删除。
+                check(copies.isEmpty() || deleteCopiesConfirmed) { "移出书架会删除本地副本，请重新确认" }
                 update { it.withoutBooks(selected) }
                 if(copies.isNotEmpty()) {
                     flush()
@@ -295,6 +315,10 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     fun savePosition(ref: BookRef, position: Position, bookTitle: String = "") =
         update(ref.key) { it.withReadingPosition(ref, position, bookTitle) }
     fun chapterFile(ref: BookRef, chapter: String) = File(cacheDir, hashName("${ref.key}/$chapter") + ".json")
+
+    internal fun cachedIds(idsByFile: Map<String, String>): Set<String> = synchronized(chapterLock) {
+        chapterIndex.matchingIds(idsByFile)
+    }
 
     internal fun offlineBookDetail(ref: BookRef, account: String): WebDetail? = synchronized(chapterLock) {
         offlineDetails.read(ref, account)
@@ -441,6 +465,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
             mutableCacheGeneration.value += 1
             chapterRequests.invalidateBefore(mutableCacheGeneration.value)
         }
+        if(ref != null) clearChapterTasks(ref)
         val files = chapterCatalog.files(ref) + if(ref != null) offlineDetails.files(ref) else emptyList()
         try {
             for(file in files) {
@@ -507,7 +532,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
         synchronized(documentLock) {
             val index = documentIndex(id)
             if (index.format != "epub") return@synchronized index
-            val updated = documentStorage.recoverIllustrationIndex(index, persist = recoveryIssue.value == null,
+            val updated = documentStorage.recoverTocIndex(index, persist = recoveryIssue.value == null,
                 source = documentSource(index.id, "epub")) { workContext.ensureActive() }
             if (updated !== index) documentMemory.put(index.id, updated)
             updated
@@ -653,6 +678,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
         legacyChapterCacheChecked = false
         mutableCacheGeneration.value += 1
         chapterRequests.invalidateBefore(mutableCacheGeneration.value)
+        clearChapterTasks(null)
         chapterMemory.clear()
         chapterIllustrations.clear()
         cacheDir.listFiles()?.toList().orEmpty()
@@ -696,4 +722,5 @@ private fun documentWeight(document: LocalDocument): Long = 128 + textWeight(doc
         localContentWeight(it.readingContent) + 24L * it.illustrationParagraphs.orEmpty().size } +
     document.chapterFiles.entries.sumOf { 64 + textWeight(it.key) + textWeight(it.value) } +
     document.epubNavigationIds.sumOf { textWeight(it) } +
+    document.epubContinuations.entries.sumOf { 64 + textWeight(it.key) + textWeight(it.value) } +
     document.epubNavigation.sumOf { 64 + textWeight(it.title) + textWeight(it.target?.chapterId) + textWeight(it.target?.fragment) }

@@ -60,7 +60,8 @@ import kotlinx.coroutines.flow.map
     LaunchedEffect(enabled, candidate) {
         if(!enabled) { candidate = null; return@LaunchedEffect }
         val link = candidate ?: return@LaunchedEffect
-        c.message("剪贴板中发现原站${link.label}链接", actionLabel = "打开") { c.go(link.route) }
+        val result = c.notices.showSnackbar("剪贴板中发现原站${link.label}链接", actionLabel = "打开",
+            withDismissAction = true, duration = SnackbarDuration.Long)
         candidate = null
     }
 }

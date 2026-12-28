@@ -1,5 +1,6 @@
 package cc.novelia.app.reader
 
+import cc.novelia.app.data.model.FontLanguage
 import cc.novelia.app.data.model.Chapter
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.data.model.InlineContent
@@ -9,7 +10,7 @@ import cc.novelia.app.data.model.webIllustrationUrl
 import com.ibm.icu.text.Transliterator
 
 /** 同一原始段落的一种显示文本；source 标明日文或翻译引擎，secondary 控制辅文本样式。 */
-data class TextPart(val text: String, val source: String, val secondary: Boolean = false, val inline: List<InlineContent> = emptyList())
+data class TextPart(val text: String, val source: String, val secondary: Boolean = false, val inline: List<InlineContent> = emptyList(), val language: FontLanguage? = null)
 /** index 保留原始段落编号；过滤空段后，它不一定等于投影结果的列表下标。 */
 data class ReadingParagraph(val index: Int, val parts: List<TextPart>, val fallback: Boolean = false, val imageUrl: String? = null, val localImageId: String? = null,
     val replacementsSkipped: Boolean = false, val imageDescription: String? = null)
@@ -80,7 +81,7 @@ fun prepareReadingParagraphs(chapter: Chapter, settings: ReaderSettings, checkCa
                 return@map preparedPart.first
             }
             val text = part.text.trim()
-            val prepared = if(settings.traditional && part.source != "日文" && !part.source.startsWith("原文")) {
+            val prepared = if(settings.traditional && part.language != FontLanguage.Japanese && part.language != FontLanguage.English && part.source != "日文" && !part.source.startsWith("原文")) {
                 // 限制单次 ICU 转换规模，离开超长章节时也能及时响应取消。
                 buildString(text.length) {
                     var start = 0
@@ -100,17 +101,4 @@ fun prepareReadingParagraphs(chapter: Chapter, settings: ReaderSettings, checkCa
         paragraph.copy(parts = parts, replacementsSkipped = skipped)
         }
     }
-}
-
-/** [after] 是投影列表的段落下标，而非原始段落编号；到末尾后最多回绕一次。 */
-fun findNextReadingParagraph(paragraphs: List<ReadingParagraph>, query: String, after: Int): Int {
-    val term = query.trim()
-    if(term.isEmpty() || paragraphs.isEmpty()) return -1
-    val start = (after + 1).coerceIn(0, paragraphs.size)
-    fun matches(index: Int) = paragraphs[index].let { paragraph ->
-        paragraph.imageUrl == null && paragraph.localImageId == null && paragraph.parts.any { it.text.contains(term, ignoreCase = true) }
-    }
-    for(index in start until paragraphs.size) if(matches(index)) return index
-    for(index in 0 until start) if(matches(index)) return index
-    return -1
 }

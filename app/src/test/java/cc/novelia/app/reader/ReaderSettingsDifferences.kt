@@ -1,21 +1,23 @@
 package cc.novelia.app.reader
 
 import cc.novelia.app.data.model.ReaderSettings
-import cc.novelia.app.data.model.fontLabel
+import cc.novelia.app.data.model.readingFonts
+import cc.novelia.app.data.model.summary
 import cc.novelia.app.data.model.activeBrightness
 
 internal data class ReaderSettingDifference(val label: String, val book: String, val default: String)
 
-/** 比较实际生效的设置，兼容旧主题/分页字段，避免把内部迁移字段显示为用户差异。 */
+/** 供偏好与迁移测试比较生效值，忽略只用于兼容旧版本的存储差异。 */
 internal fun readerSettingsDifferences(book: ReaderSettings, defaults: ReaderSettings): List<ReaderSettingDifference> {
     fun ReaderSettings.values(): Map<String, String> = linkedMapOf(
         "显示语言" to when(mode) { "jp" -> "日文"; "zh-jp" -> "中日"; "jp-zh" -> "日中"; else -> "中文" },
         "译文优先顺序" to engines.joinToString(" → "), "并列展示译文" to parallel.label(),
-        "阅读字体" to fontLabel,
+        "自动刷新译文" to autoRefreshTranslations.label(),
+        "阅读字体" to readingFonts.summary("跟随界面"),
         "字号" to (typographyDp?.let { "${it.fontSize} dp" } ?: "$fontSize sp"),
         "行距" to (typographyDp?.let { "${it.lineSpacing} dp" } ?: "$lineHeight 倍"),
         "字距" to (typographyDp?.let { "${it.letterSpacing} dp" } ?: "$letterSpacing em"), "段距" to "$resolvedParagraphSpacing dp",
-        "加粗文字" to weight.label(), "内容宽度" to "$width dp", "首行缩进" to "$resolvedIndentSize 格",
+        "内容宽度" to "$width dp", "首行缩进" to "$resolvedIndentSize 格",
         "左右页边距" to "$resolvedHorizontalMargin dp", "上下页边距" to "$resolvedVerticalMargin dp",
         "宽屏目录" to showWideToc.label(),
         "宽屏双页" to horizontalDualPage.label(),
@@ -23,6 +25,7 @@ internal fun readerSettingsDifferences(book: ReaderSettings, defaults: ReaderSet
         "横向分页翻页方向" to ReaderSettings.PAGE_DIRECTION_LABELS[if (horizontalRightToLeft) 1 else 0],
         "行带分页翻页方向" to ReaderSettings.PAGE_DIRECTION_LABELS[if (rowRightToLeft) 1 else 0],
         "显示假名注音" to showEpubRuby.label(), "点击脚注弹窗" to epubFootnotePopup.label(), "显示原书强调样式" to showEpubStyles.label(),
+        "正文词条速查" to showReferenceMarks.label(),
         "文字替换" to "${if(textReplacementsEnabled) "开启" else "关闭"} · ${textReplacements.size} 条规则",
         "自动阅读速度" to "$resolvedAutoReadSpeed dp/秒", "自动翻页停留" to "$resolvedAutoReadIntervalSeconds 秒",
         "阅读方向" to when(resolvedOrientation) { "portrait" -> "竖屏"; "landscape" -> "横屏"; else -> "跟随系统" },
@@ -31,7 +34,7 @@ internal fun readerSettingsDifferences(book: ReaderSettings, defaults: ReaderSet
         "辅文本不透明度" to "${(secondaryAlpha * 100).toInt()}%", "辅文本下划线" to underline.label(),
         "屏幕常亮" to keepScreenOn.label(), "音量键翻页" to volumeKeys.label(), "电子纸阅读模式" to eInkMode.label(),
         "分页模式" to if(staticPagination) "自动分页" else "连续滚动", "滚动翻页" to scrollPageTurn.label(),
-        "显示底部不完整行" to rowShowPartialLines.label(),
+        "显示底部不完整行" to rowShowPartialLines.label(), "跨章连续阅读" to continuousChapters.label(),
         "左右翻页" to horizontalPageTurn.label(), "点击区域翻页" to tapPageTurn.label(), "翻页按钮" to showPageButtons.label(),
         "点击翻页高亮" to tapPageTurnFeedbackEnabled().label(),
         "章节末尾按钮" to showScrollPageButtons.label(), "上拉加载下一章" to pullToNextChapter.label(), "阅读进度条" to showProgressBar.label(),
@@ -47,7 +50,7 @@ internal fun readerSettingsDifferences(book: ReaderSettings, defaults: ReaderSet
             else -> "跟随系统"
         } },
         "工具栏透明度" to "${(resolvedToolbarTransparency * 100).toInt()}%", "繁体显示" to traditional.label(),
-        "朗读速度" to "$speechRate×", "朗读定时停止" to ReaderSettings.speechTimerLabel(resolvedSpeechMinutes),
+        "朗读速度" to ReaderSettings.speechRateLabel(resolvedSpeechRate), "朗读定时停止" to ReaderSettings.speechTimerLabel(resolvedSpeechMinutes),
         "朗读语言" to when(speechLanguage) { "jp" -> "日文"; "zh" -> "中文"; else -> "随显示模式" },
         "连续听书" to speechContinueChapters.label(), "联网续章" to speechNetworkContinuation.label(),
         "自动预读后续章节" to "$prefetchChapters 章", "仅 Wi-Fi 自动预读" to prefetchWifiOnly.label()

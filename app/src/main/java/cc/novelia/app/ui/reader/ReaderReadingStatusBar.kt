@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +46,7 @@ import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.localizedClickable
 import cc.novelia.app.ui.i18n.localizedSemantics
 
-internal data class ReaderBarState(val bookTitle: String, val chapterTitle: String, val progress: Float,
+internal data class ReaderBarState(val bookTitle: String, val chapterTitle: String, val progress: () -> Float,
     val pageReady: Boolean, val pageCount: Int, val pageIndex: Int, val visiblePageCount: Int = 1)
 
 internal fun Density.readerBarHeight(rows: Int) = if(rows == 0) 0.dp else 18.sp.toDp() * rows + 12.dp + 4.dp * (rows - 1)
@@ -130,9 +130,11 @@ internal class ReaderBarDevices(val clock: State<String>?, val battery: State<Re
                                 cell.testTag("${tagPrefix}page-counter"), description = if(state.pageReady) "本章第${range}页，共${total}页" else null)
                         }
                         "progress" -> {
-                            val total = state.pageCount.coerceAtLeast(1)
-                            val percent = if(settings.staticPagination) ((state.pageIndex + state.visiblePageCount).coerceIn(1, total).toLong() * 100 / total).toInt()
-                                else (state.progress.safeFraction() * 100).toInt()
+                            val percent by remember(state, settings.staticPagination) { derivedStateOf {
+                                val total = state.pageCount.coerceAtLeast(1)
+                                if(settings.staticPagination) ((state.pageIndex + state.visiblePageCount).coerceIn(1, total).toLong() * 100 / total).toInt()
+                                else (state.progress().safeFraction() * 100).toInt()
+                            } }
                             StatusField(if(settings.staticPagination && !state.pageReady) "本章 —" else "本章 $percent%", Icons.Outlined.Timeline,
                                 foreground, cell.testTag("${tagPrefix}chapter-progress"))
                         }

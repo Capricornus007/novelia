@@ -7,11 +7,12 @@ import androidx.compose.foundation.pager.PagerState
 import cc.novelia.app.ui.components.base.AppPageTabs
 import androidx.compose.material3.Tab
 import cc.novelia.app.ui.i18n.Text
+import cc.novelia.app.ui.components.base.SectionTabs
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
+import cc.novelia.app.ui.components.book.BookTransitionGroup
 import cc.novelia.app.ui.theme.appReducedMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -42,14 +43,13 @@ import kotlinx.coroutines.launch
     val pages = rememberSaveableStateHolder()
     Column(modifier.fillMaxSize()) {
         val titles = listOf("为你发现", "网络小说", "文库小说")
-        AppPageTabs(pager.currentPage, titles.size) { index ->
-            Tab(pager.currentPage == index, onClick = { onSelect(index) },
-                text = { Text(titles[index], maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.testTag("discover-tab-$index"))
-        }
+        SectionTabs(pager.currentPage, titles, listOf("推荐", "网络", "文库"), "discover-tab", onSelect = onSelect)
         AppHorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("discover-pager"), key = { it }) { section ->
             pages.SaveableStateProvider(section) {
-                Box(Modifier.fillMaxSize().testTag("discover-section-$section")) { content(section) }
+                Box(Modifier.fillMaxSize().testTag("discover-section-$section")) {
+                    // 同一本书可能同时出现在推荐和相邻的搜索结果页。
+                    BookTransitionGroup(pager.currentPage == section) { content(section) }
+                }
             }
         }
     }

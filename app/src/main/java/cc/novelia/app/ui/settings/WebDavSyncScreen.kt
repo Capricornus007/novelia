@@ -4,7 +4,7 @@ import cc.novelia.app.ui.components.base.AppAlertDialog
 import cc.novelia.app.ui.components.base.AppTextButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.novelia.app.data.webdav.*
 import cc.novelia.app.ui.components.base.ChoiceRow
+import cc.novelia.app.ui.components.base.appVerticalScroll
+import cc.novelia.app.ui.feedback.Sticker
 import cc.novelia.app.ui.navigation.AppController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,6 +50,16 @@ fun WebDavSyncScreen(c: AppController) {
         return listOf(webDavLabels[value.domain]?.first ?: "同步资料", title.orEmpty().ifBlank { value.recordKey }).joinToString(" · ")
     }
 
+    suspend fun sync(message: String, connecting: Boolean = false, task: suspend () -> Unit) {
+        val before = c.app.webDav.status.value.lastSuccessAt
+        task()
+        val result = c.app.webDav.status.value
+        // 无可同步内容时可能直接返回，合并后也可能仍有冲突或待发送的本地修改。
+        if(result.lastSuccessAt > before && result.error == null && result.conflicts.isEmpty() &&
+            result.domains.values.none { it.pending || it.error != null }) {
+            c.celebrate(message, Sticker.Celebrate)
+        } else if(connecting) c.message(message)
+    }
     fun runTask(success: String? = null, task: suspend () -> Unit) {
         if(busy) return
         busy = true
@@ -93,7 +105,7 @@ fun WebDavSyncScreen(c: AppController) {
                 if(c.app.webDav.needsConfirmation()) {
                     preview = c.app.webDav.preview()
                     settingsPreference = BootstrapPreference.LOCAL_SETTINGS
-                } else c.app.webDav.synchronize(manual = true)
+                } else sync("WebDAV 同步完成") { c.app.webDav.synchronize(manual = true) }
             }
         },
         onPreview = ::showPreview,
@@ -117,7 +129,7 @@ fun WebDavSyncScreen(c: AppController) {
         AppAlertDialog(
             onDismissRequest = { if(!working) preview = null },
             title = { Text(if(value.existing) "连接已有同步资料" else "建立同步资料") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            text = { Column(Modifier.appVerticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(if(value.existing) "收藏、标签和阅读资料将按记录合并。本机没有某项资料不会删除其他设备的数据。" else "此目录尚未建立同步资料，将上传本机选中的内容。")
                 value.items.forEach { item ->
                     Text("${webDavLabels.getValue(item.domain).first}：本机 ${item.localCount} 项，远端 ${item.remoteCount} 项" + if(item.conflicts > 0) "，${item.conflicts} 项需保留候选" else "")
@@ -127,7 +139,10 @@ fun WebDavSyncScreen(c: AppController) {
                     ChoiceRow("首次设置", listOf("保留本机", "使用远端"), if(settingsPreference == BootstrapPreference.LOCAL_SETTINGS) 0 else 1) { settingsPreference = if(it == 0) BootstrapPreference.LOCAL_SETTINGS else BootstrapPreference.REMOTE_SETTINGS }
                 }
             } },
-            confirmButton = { AppTextButton(onClick = { runTask("已连接同步资料") { c.app.webDav.connect(settingsPreference); preview = null } }, enabled = !working) { Text("合并并连接") } },
+            confirmButton = { AppTextButton(onClick = { runTask {
+                sync("已连接同步资料", connecting = true) { c.app.webDav.connect(settingsPreference) }
+                preview = null
+            } }, enabled = !working) { Text("合并并连接") } },
             dismissButton = { AppTextButton(onClick = { preview = null }, enabled = !working) { Text("取消") } },
         )
     }
@@ -135,7 +150,7 @@ fun WebDavSyncScreen(c: AppController) {
         AppAlertDialog(
             onDismissRequest = { if(!working) conflict = null },
             title = { Text(conflictTitle(value)) },
-            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            text = { Column(Modifier.appVerticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("选择要使用的版本。选中的资料将在下一次同步时发送到其他设备。")
                 value.candidates.forEachIndexed { index, candidate ->
                     var expanded by remember(candidate) { mutableStateOf(false) }

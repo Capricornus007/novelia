@@ -13,9 +13,17 @@ import cc.novelia.app.data.theme.validateThemeImage
 import cc.novelia.app.data.model.validFont
 import cc.novelia.app.data.model.validNightReading
 import cc.novelia.app.data.model.mergeDays
+import cc.novelia.app.data.model.mergeShelfFilters
+import cc.novelia.app.data.model.hasReferenceHistory
+import cc.novelia.app.data.model.validateReferences
+import cc.novelia.app.data.model.mergeReferences
+import cc.novelia.app.data.model.requireValidShelfFilters
 import cc.novelia.app.data.storage.appJson
 import cc.novelia.app.data.webdav.SyncReplica
 import cc.novelia.app.data.library.withMigratedReadingHistory
+import cc.novelia.app.data.library.localGlossary
+import cc.novelia.app.data.library.LocalGlossary
+import cc.novelia.app.data.model.BookRef
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -124,7 +132,7 @@ internal object LibraryBackupArchive {
         val manifestFile = File(staging, MANIFEST)
         require(manifestFile.length() <= MAX_MANIFEST_BYTES) { "备份索引过大" }
         val manifest = appJson.decodeFromString<LibraryBackupManifest>(manifestFile.readText(Charsets.UTF_8))
-        require(manifest.format == "novelia-library" && manifest.version in 1..2) { "不支持此备份格式或版本，请升级应用后重试" }
+        require(manifest.format == "novelia-library" && manifest.version in 1..7) { "不支持此备份格式或版本，请升级应用后重试" }
         require(manifest.assets.size <= MAX_ENTRIES && manifest.assets.values.sumOf { it.bytes } <= MAX_TOTAL_BYTES) { "备份体积过大" }
         extracted?.let { require(it == manifest.assets.keys) { "备份文件与索引不一致" } }
         manifest.assets.forEach { (path, asset) ->
@@ -138,6 +146,12 @@ internal object LibraryBackupArchive {
         require(documentIds.size == manifest.documents.size && missing.size == manifest.missingDocuments.size && documentIds.intersect(missing).isEmpty()) { "备份文档索引重复" }
         require((documentIds + missing).all { id.matches(it) }) { "备份文档标识无效" }
         val state = manifest.library
+        require(state.glossaryDrafts.isEmpty() || manifest.version >= 4) { "术语表备份版本无效" }
+        require(state.readerReferences.isEmpty() || manifest.version >= 6) { "此版本的备份不支持角色与术语资料" }
+        require(manifest.version >= 7 || !state.hasReferenceHistory()) { "此版本的备份不支持分章资料和词条关系" }
+        state.validateReferences()
+        require(state.localGlossaries.isEmpty() || manifest.version >= 5) { "此版本的备份不支持本地术语表" }
+        require(state.localGlossaries.values.all { table -> table.entries.all { (key, term) -> key.isNotBlank() && term.translation != null } }) { "本地术语表格式无效" }
         require(state.books.all { it.readingStatusControl?.valid != false }) { "备份阅读状态管理信息无效" }
         require(state.pending.isEmpty() && state.downloads.isEmpty() && state.syncStatus.isEmpty() && state.syncReplica.documents.isEmpty()) { "备份不应包含账号队列、同步版本或运行中的任务" }
         require(state.books.map { it.book.ref.key }.distinct().size == state.books.size && state.notes.map { it.id }.distinct().size == state.notes.size) { "备份含重复的书籍或笔记标识" }
@@ -161,12 +175,13 @@ internal object LibraryBackupArchive {
             require(settings.validReadingStatusItems) { "备份阅读信息栏配置无效" }
             require(settings.validToolbarTransparency) { "备份工具栏透明度无效" }
             require(settings.fontSize in 10f..ReaderSettings.MAX_FONT_SIZE && settings.lineHeight in ReaderSettings.MIN_LINE_HEIGHT..4f && settings.width in 200f..2000f &&
-                settings.engines.size == 3 && settings.engines.toSet() == setOf("sakura", "gpt", "youdao") && settings.speechRate in .1f..5f &&
+                settings.engines.size == 3 && settings.engines.toSet() == setOf("sakura", "gpt", "youdao") && settings.speechRate in ReaderSettings.SPEECH_RATE_RANGE &&
                 settings.secondaryAlpha in 0f..1f && (settings.brightness == -1f || settings.brightness in 0f..1f)) { "备份阅读设置无效" }
         }
         require(state.positions.values.all { it.index >= 0 && it.offset >= 0 && it.textOffset >= 0 }) { "备份阅读进度无效" }
         state.readingStatistics.requireValid()
-        require(state.notes.all { note -> note.selection?.let { it.valid && it.end - it.start == note.quote.length } != false }) { "备份批注选区无效" }
+        state.savedShelfFilters.requireValidShelfFilters()
+        require(state.notes.all { note -> note.validAnchor() && (note.segments.isEmpty() || manifest.version >= 3) }) { "备份批注选区无效" }
         require(localDocumentIds(state).all { it in documentIds || it in missing }) { "备份包含未列入索引的本地文档" }
         val books = state.books.associateBy { it.book.ref.key }
         state.books.forEach { book ->
@@ -226,8 +241,10 @@ internal fun LibraryBackupManifest.keywordLibrary(): KeywordLibrary = keywordCat
 
 internal fun localDocumentIds(state: LibraryState): Set<String> = (
     state.books.map { it.book.ref.key } + state.positions.keys + state.readingHistory.keys + state.notes.map { it.key } +
-        state.bookSettings.keys + state.epubTocIncludeUnlisted.keys + state.personalGlossaries.keys +
-        state.downloadLinks.map { it.localBook.key } + state.readingStatistics.days.values.flatMap { it.keys }
+        state.readerReferences.keys + state.bookSettings.keys + state.epubTocIncludeUnlisted.keys + state.epubTocByReadingOrder.keys +
+        ((state.personalGlossaries.keys + state.glossaryDrafts.keys + state.localGlossaries.keys) - "local/personal") +
+        state.downloadLinks.map { it.localBook.key } + state.readingStatistics.days.values.flatMap { it.keys } +
+        state.readingStatistics.finished.values.flatMap { it.keys }
 ).filter { it.startsWith("local/") }.map { it.removePrefix("local/") }.toSet()
 
 internal fun LibraryState.forBackup(): LibraryState = copy(pending = emptyList(), downloads = emptyList(), syncStatus = emptyMap(),
@@ -252,19 +269,31 @@ internal fun mergeLibraryBackup(current: LibraryState, incoming: LibraryState): 
         readingHistory = (current.readingHistory.keys + imported.readingHistory.keys).associateWith { key ->
             listOfNotNull(current.readingHistory[key], imported.readingHistory[key]).maxBy { it.lastReadAt } },
         historyMigrated = current.historyMigrated || imported.historyMigrated,
-        readingStatistics = base.readingStatistics.copy(days = current.readingStatistics.days, revision = current.readingStatistics.revision).mergeDays(imported.readingStatistics),
+        readingStatistics = current.readingStatistics.copy(enabled = base.readingStatistics.enabled,
+            goalMinutes = base.readingStatistics.goalMinutes).mergeDays(imported.readingStatistics),
         folderIds = imported.folderIds + current.folderIds,
         notes = current.notes + imported.notes.filter { note -> current.notes.none { it.id == note.id } },
         downloadLinks = (current.downloadLinks + imported.downloadLinks).distinct(),
         bookSettings = imported.bookSettings + current.bookSettings,
         epubTocIncludeUnlisted = imported.epubTocIncludeUnlisted + current.epubTocIncludeUnlisted,
+        epubTocByReadingOrder = imported.epubTocByReadingOrder + current.epubTocByReadingOrder,
         personalGlossaries = (current.personalGlossaries.keys + imported.personalGlossaries.keys).associateWith { key -> imported.personalGlossaries[key].orEmpty() + current.personalGlossaries[key].orEmpty() },
+        glossaryDrafts = (current.glossaryDrafts.keys + imported.glossaryDrafts.keys).associateWith { key -> imported.glossaryDrafts[key].orEmpty() + current.glossaryDrafts[key].orEmpty() },
+        readerReferences = current.mergeReferences(imported),
+        localGlossaries = (current.localGlossaries.keys + imported.localGlossaries.keys).associateWith { key ->
+            val book = BookRef.fromKey(key)
+            LocalGlossary(current.localGlossaries[key]?.title ?: imported.localGlossaries[key]?.title.orEmpty(),
+                imported.localGlossary(book) + current.localGlossary(book))
+        },
         blockedBooks = current.blockedBooks + imported.blockedBooks, blockedTags = current.blockedTags + imported.blockedTags,
         blockedAuthors = current.blockedAuthors + imported.blockedAuthors,
         blockedUsers = current.blockedUsers + imported.blockedUsers,
         recentSearches = (current.recentSearches + imported.recentSearches).distinct().take(20),
         savedSearches = (current.savedSearches + imported.savedSearches).distinct(),
         savedSearchPresets = (current.savedSearchPresets + imported.savedSearchPresets).distinctBy { it.id },
+        localFiltersInitialized = current.localFiltersInitialized || imported.localFiltersInitialized,
+        cloudFiltersInitialized = current.cloudFiltersInitialized + imported.cloudFiltersInitialized,
+        savedShelfFilters = current.mergeShelfFilters(imported.savedShelfFilters, imported.folderIds),
         drafts = imported.drafts + current.drafts,
         updateSnapshots = (imported.updateSnapshots + current.updateSnapshots).filterKeys { it in booksByKey },
         bookUpdates = (imported.bookUpdates + current.bookUpdates).filterKeys { it in booksByKey },

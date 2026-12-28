@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 package cc.novelia.app.ui.shelf
 
+import cc.novelia.app.data.model.displayLanguage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,6 +15,7 @@ import cc.novelia.app.ui.components.base.AppIconButton
 import cc.novelia.app.ui.components.base.AppListItem
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -47,7 +49,7 @@ import cc.novelia.app.ui.i18n.Text
                 ) {
                     items(selection.values.toList(), key = { it.ref.key }) { book ->
                         val source = if(book.ref.isWenku) "文库" else providers[book.ref.provider] ?: book.ref.provider
-                        AppListItem(headlineContent = { Text(book.title, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                        AppListItem(headlineContent = { Text(book.title, language = book.displayLanguage, maxLines = 3, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(listOfNotNull(source,
                                 book.authors.joinToString("、").takeIf(String::isNotBlank)).joinToString(" · ")) },
                             trailingContent = { AppIconButton(onClick = { onUnselect(book.ref.key) }) {
@@ -67,14 +69,14 @@ import cc.novelia.app.ui.i18n.Text
 @Composable internal fun CloudFavoriteLocalSheet(folders: List<String>, count: Int, onDismiss: () -> Unit,
     onCloudFolders: (() -> Unit)? = null, onSave: (String) -> Unit) {
     CloudFavoriteFolderSheet(folders, "加入本地收藏 · $count 本",
-        "选择单一本地收藏夹，或按云端收藏夹归类。云端收藏和阅读记录不受影响。", onDismiss, onCloudFolders, onSave)
+        "保留云端收藏和阅读记录", onDismiss, onCloudFolders, onSave)
 }
 
 @Composable internal fun CloudFavoriteImportSheet(folders: List<String>, wenku: Boolean, onDismiss: () -> Unit,
     onCloudFolders: (() -> Unit)? = null, onSave: (String) -> Unit) {
     val kind = if(wenku) "文库小说" else "网络小说"
     CloudFavoriteFolderSheet(folders, "导入全部$kind",
-        "将所有云端收藏夹中的${kind}加入本地书架，不受当前分页、搜索和筛选影响。可选择单一本地收藏夹，或按云端收藏夹归类。仅加入书目，不下载正文。",
+        "全部收藏夹和分页 · 忽略搜索与筛选 · 仅导入书目",
         onDismiss, onCloudFolders, onSave)
 }
 
@@ -86,13 +88,13 @@ import cc.novelia.app.ui.i18n.Text
             Text(title, Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge)
             Text(description, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium)
             if(onCloudFolders != null) Box(Modifier.testTag("cloud-import-by-folders")) {
-                MenuRow("按云端收藏夹导入", "加入同名本地收藏夹，不存在时自动创建；已有书籍也调整分组，保留阅读资料。",
+                MenuRow("按云端收藏夹导入", "自动创建同名收藏夹，已有书籍也会重新分组",
                     Icons.Outlined.FolderCopy, onCloudFolders)
             }
             Text("加入单一收藏夹", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.titleSmall)
-            Text("已在本地的作品保留原收藏夹。", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
-            folders.forEach { folder -> MenuRow(folder, "保存到此设备", Icons.Outlined.Folder, { onSave(folder) }) }
-            MenuRow("新建本地收藏夹", "创建并加入作品", Icons.Outlined.CreateNewFolder, { create = true })
+            Text("已有书籍保留原分组", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
+            folders.forEach { folder -> MenuRow(folder, Icons.Outlined.Folder, { onSave(folder) }) }
+            MenuRow("新建本地收藏夹", Icons.Outlined.CreateNewFolder, { create = true })
         }
     }
     if(create) TextPrompt("新建本地收藏夹", "名称", onDismiss = { create = false }, onSave = onSave)

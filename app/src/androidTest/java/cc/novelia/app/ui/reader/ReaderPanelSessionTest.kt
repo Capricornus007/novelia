@@ -27,6 +27,39 @@ import org.junit.runner.RunWith
 class ReaderPanelSessionTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun resettingBookWithRulesInInactiveModeRequiresConfirmation() {
+        var independent by mutableStateOf(true)
+        var settings by mutableStateOf(ReaderSettings(textReplacements = mapOf("甲" to "乙"))
+            .withEInkMode(true).copy(textReplacements = emptyMap()))
+        compose.setContent {
+            MaterialTheme { ReaderPreferences(settings, independent, { independent = it }) { settings = it } }
+        }
+        compose.onNodeWithText("仅应用于这本书").performClick()
+        compose.onNodeWithText("1 条文字替换规则", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle {
+            assertTrue(independent)
+            assertEquals("乙", settings.withEInkMode(false).textReplacements["甲"])
+        }
+        compose.onNodeWithText("仅应用于这本书").performClick()
+        compose.onNodeWithText("清除并恢复默认").performClick()
+        compose.runOnIdle { assertFalse(independent) }
+    }
+
+    @Test fun searchingForBookScopeKeepsTheCurrentTabAndDoesNotEnableOverrides() {
+        var settings by mutableStateOf(ReaderSettings())
+        compose.setContent {
+            MaterialTheme {
+                ReaderPreferences(settings, perBook = false, onPerBook = { fail("搜索不应修改单书开关") }) { settings = it }
+            }
+        }
+        compose.onNodeWithText("更多").performClick()
+        compose.onNodeWithTag("settings-query").performTextInput("单书设置")
+        compose.onNodeWithTag("setting-result-book-scope").performClick()
+        compose.onNodeWithText("仅应用于这本书").assertIsDisplayed().assertIsOff()
+        compose.onNodeWithText("更多").assertIsSelected()
+    }
+
     @Test fun independentBookSettingsExposeScopeDifferencesAndRestoreDefaultFollowing() {
         var independent by mutableStateOf(true)
         val defaults = ReaderSettings(fontSize = 16.629105f)
@@ -75,26 +108,33 @@ class ReaderPanelSessionTest {
         }
     }
 
-    @Test fun unlistedEpubDirectoryToggleIsIndependentOfDefaultReaderSettings() {
+    @Test fun epubDirectoryTogglesAreIndependentOfEachOtherAndDefaultReaderSettings() {
         var extraEntries by mutableStateOf<Boolean?>(false)
+        var byReadingOrder by mutableStateOf<Boolean?>(false)
         var defaultSettings by mutableStateOf(ReaderSettings())
         var independent by mutableStateOf(false)
         compose.setContent {
             MaterialTheme {
                 ReaderPreferences(defaultSettings, perBook = independent, onPerBook = { independent = it },
-                    epubTocIncludeUnlisted = extraEntries, onEpubTocIncludeUnlisted = { extraEntries = it }) { defaultSettings = it }
+                    epubTocIncludeUnlisted = extraEntries, onEpubTocIncludeUnlisted = { extraEntries = it },
+                    epubTocByReadingOrder = byReadingOrder, onEpubTocByReadingOrder = { byReadingOrder = it }) { defaultSettings = it }
             }
         }
         compose.onNodeWithText("界面").performClick()
         val additionalToc = compose.onNodeWithText("显示原书目录之外的条目")
+        val sortToc = compose.onNodeWithText("按实际阅读顺序排序")
         additionalToc.performScrollTo().assertIsOff()
         compose.onNodeWithText("仅对本书生效。额外条目可能是插图或正文续页。").assertIsDisplayed()
         val before = compose.runOnIdle { defaultSettings }
         additionalToc.performClick().assertIsOn()
-        compose.runOnIdle { assertEquals(true, extraEntries); assertFalse(independent); assertEquals(before, defaultSettings) }
-        additionalToc.performClick().assertIsOff()
+        sortToc.performScrollTo().assertIsOff().performClick().assertIsOn()
+        compose.runOnIdle { assertEquals(true, extraEntries); assertEquals(true, byReadingOrder); assertFalse(independent); assertEquals(before, defaultSettings) }
+        additionalToc.performScrollTo().performClick().assertIsOff()
         compose.runOnIdle { extraEntries = null }
         additionalToc.assertDoesNotExist()
+        sortToc.performScrollTo().assertIsOn().performClick().assertIsOff()
+        compose.runOnIdle { byReadingOrder = null }
+        sortToc.assertDoesNotExist()
     }
 
     @Test fun panelExpansionAnimatesAndReducedMotionTakesEffectImmediately() {
@@ -103,13 +143,13 @@ class ReaderPanelSessionTest {
         compose.setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalReducedMotion provides reduced) {
-                    ReaderPreferencesSheet({}) { expanded, setExpanded ->
+                    ResizableReaderSheet({}) { expanded, setExpanded ->
                         Button(onClick = { setExpanded(!expanded) }) { Text("切换高度") }
                     }
                 }
             }
         }
-        fun height() = compose.onNodeWithTag("reader-preferences-panel").getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
+        fun height() = compose.onNodeWithTag("reader-resizable-panel").getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
         val compact = height()
         compose.mainClock.autoAdvance = false
         try {
@@ -130,6 +170,24 @@ class ReaderPanelSessionTest {
         } finally { compose.mainClock.autoAdvance = true }
     }
 
+    @Test fun handleTracksTheFingerBeforeReleaseAndRecoversOnCancellation() {
+        assumeTrue(ValueAnimator.areAnimatorsEnabled())
+        compose.setContent {
+            MaterialTheme { ResizableReaderSheet({}) { _, _ -> Text("拖动测试") } }
+        }
+        val handle = compose.onNodeWithTag("reader-sheet-drag-handle", useUnmergedTree = true)
+        fun height() = compose.onNodeWithTag("reader-resizable-panel").getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
+        val initial = height()
+        handle.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -56.dp.toPx()))
+        }
+        val duringDrag = height()
+        handle.performTouchInput { cancel() }
+        assertTrue("手指未松开时应已改变面板高度", duringDrag > initial + 10f && duringDrag < initial + 60f)
+        assertEquals(initial, height(), 1f)
+    }
+
     @Test fun preferencesHandleDragExpandsAndShortDownwardDragReturnsToHalfHeight() = verifyDragResizing(reduced = false)
 
     @Test fun reducedMotionPreferencesTitleDragKeepsTheSameTwoHeightStops() = verifyDragResizing(reduced = true)
@@ -143,7 +201,7 @@ class ReaderPanelSessionTest {
             MaterialTheme {
                 CompositionLocalProvider(LocalReducedMotion provides reduced) {
                     state = rememberReaderPreferencesState(open)
-                    if(open) ReaderPreferencesSheet({ open = false }) { expanded, setExpanded ->
+                    if(open) ResizableReaderSheet({ open = false }) { expanded, setExpanded ->
                         ReaderPreferences(settings, state = state, modifier = Modifier.fillMaxSize(), headerActions = {
                             Button(onClick = { setExpanded(!expanded) }) { Text(if(expanded) "收起面板" else "展开面板") }
                         }) { settings = it }
@@ -151,10 +209,10 @@ class ReaderPanelSessionTest {
                 }
             }
         }
-        fun height() = compose.onNodeWithTag("reader-preferences-panel").getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
+        fun height() = compose.onNodeWithTag("reader-resizable-panel").getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
         fun drag(distanceDp: Float) {
             val distance = with(compose.density) { distanceDp.dp.toPx() }
-            val target = if(reduced) compose.onNodeWithText("阅读偏好") else compose.onNodeWithTag("reader-preferences-drag-handle", useUnmergedTree = true)
+            val target = if(reduced) compose.onNodeWithText("阅读偏好") else compose.onNodeWithTag("reader-sheet-drag-handle", useUnmergedTree = true)
             target.performTouchInput { swipe(center, center + Offset(0f, distance), durationMillis = 300) }
             compose.waitForIdle()
         }
@@ -195,7 +253,7 @@ class ReaderPanelSessionTest {
         assertEquals(halfHeight, height(), 1f)
         compose.runOnIdle { assertTrue(settings.resolvedToolbarTransparency > .25f) }
         drag(100f)
-        compose.onNodeWithTag("reader-preferences-panel").assertDoesNotExist()
+        compose.onNodeWithTag("reader-resizable-panel").assertDoesNotExist()
         compose.runOnIdle { assertFalse(open) }
     }
 }

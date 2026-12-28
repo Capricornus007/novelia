@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -221,13 +222,20 @@ import cc.novelia.app.ui.i18n.Icon
                 selecting = false
                 selection = emptyList()
             }, onExport = { transferDownloads(false) }, onShare = { transferDownloads(true) }, onDelete = { removeBatch = selected })
-        if(selecting) Text(when { preparingArchive -> "正在处理文件…"; pendingArchiveId != null || exportId != null -> "等待选择导出位置…";
-            else -> "导入、导出和分享仅处理已完成文件；删除可处理所有选中任务。" }, Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if(selecting) {
+            val status = when {
+                preparingArchive -> "正在处理文件…"
+                pendingArchiveId != null || exportId != null -> "等待选择导出位置…"
+                importable.size != selected.size -> "已完成 ${importable.size} / ${selected.size} · 删除包含未完成任务"
+                else -> null
+            }
+            if(status != null) Text(status, Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         ImportResultsPanel(batch.items, batch.running, importer::pause, { if(!operating) importer.retryFailed() }, { if(!operating) importer.resume() }, c::book,
             onDismiss = importer::dismissResults)
         ProfileDetailList(Modifier.weight(1f).testTag("downloads-list"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if(state.downloads.isEmpty()) item { ProfileEmptyState("还没有下载任务", "在作品详情或文库分卷中下载小说，完成后可以导出或导入阅读。", Icons.Outlined.Download) }
+        if(state.downloads.isEmpty()) item { ProfileEmptyState("还没有下载任务", icon = Icons.Outlined.Download) }
         items(state.downloads, key = { it.id }, contentType = { "download" }) { entry ->
             var more by remember(entry.id) { mutableStateOf(false) }
             val itemMotion = if(reducedMotion) Modifier else Modifier.animateItem(fadeInSpec = tween(AppMotion.Release), placementSpec = tween(AppMotion.Standard), fadeOutSpec = tween(AppMotion.Exit))
@@ -235,16 +243,16 @@ import cc.novelia.app.ui.i18n.Icon
                 .toggleable(entry.id in selected, enabled = !operating && entry.id in available, role = Role.Checkbox) { checked ->
                     selection = if(checked) selection + entry.id else selection - entry.id
                 } else Modifier
-            ProfileDetailCard(itemMotion.fillMaxWidth().animateContentSize(tween(if(reducedMotion) 0 else AppMotion.Standard)).then(selectionModifier)) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val sizeMotion = if(reducedMotion) Modifier else Modifier.animateContentSize(tween(AppMotion.Standard))
+            ProfileDetailCard(itemMotion.fillMaxWidth().then(sizeMotion).then(selectionModifier)) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 if(selecting) AppCheckbox(entry.id in selected, onCheckedChange = null, enabled = !operating && entry.id in available)
             }
-            MotionContent(entry.status, animateInitial = false) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val statusIcon = when(entry.status) { "已完成" -> Icons.Outlined.CheckCircle; "已暂停" -> Icons.Outlined.PauseCircle; "失败" -> Icons.Outlined.ErrorOutline; DownloadEntry.QUEUED -> Icons.Outlined.Schedule; DownloadEntry.WAITING_FOR_SOURCE -> Icons.Outlined.HourglassEmpty; "需要登录" -> Icons.Outlined.AccountCircle; else -> Icons.Outlined.Downloading }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                DownloadStatusIcon(entry.status, Modifier.size(22.dp))
+                MotionContent(entry.status, animateInitial = false) {
                     val statusColor = if(entry.status == "失败") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                    Icon(statusIcon, null, Modifier.size(18.dp), tint = statusColor)
                     val label = when(entry.status) {
                         DownloadEntry.QUEUED -> "排队中"
                         DownloadEntry.RECEIVING -> if(entry.progress >= 0) "下载中 · ${entry.progress}%" else
@@ -255,8 +263,10 @@ import cc.novelia.app.ui.i18n.Icon
                 }
             }
             if(entry.status == DownloadEntry.RECEIVING && entry.progress >= 0) {
-                val progress = animateFloatAsState((entry.progress / 100f).coerceIn(0f, 1f), tween(if(reducedMotion) 0 else AppMotion.Standard, easing = LinearEasing), label = "download progress")
-                AppLinearProgressIndicator(progress = { if(reducedMotion) (entry.progress / 100f).coerceIn(0f, 1f) else progress.value }, modifier = Modifier.fillMaxWidth())
+                val target = (entry.progress / 100f).coerceIn(0f, 1f)
+                val progress = if(reducedMotion) null else animateFloatAsState(target,
+                    tween(AppMotion.Standard, easing = LinearEasing), label = "download progress")
+                AppLinearProgressIndicator(progress = { progress?.value ?: target }, modifier = Modifier.fillMaxWidth())
             }
             entry.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             if(entry.status == "已暂停") Text("重新开始会从头下载此文件。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

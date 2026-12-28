@@ -2,9 +2,10 @@
 package cc.novelia.app.ui.components.base
 
 import cc.novelia.app.ui.theme.DefaultShapes
+import cc.novelia.app.ui.theme.appReducedMotion
 import androidx.compose.foundation.layout.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -49,6 +50,8 @@ internal fun paginationItems(page: Int, count: Int): List<Int?> {
 @Composable fun PageControls(page: Int, count: Int, onChange: (Int) -> Unit) {
     val total = count.coerceAtLeast(1)
     val current = page.coerceIn(0, total - 1)
+    val items = paginationItems(current, total)
+    val indicator = if (appReducedMotion()) null else remember { PageIndicatorMotion() }
     var input by rememberSaveable(page, count) { mutableStateOf("") }
     var expanded by rememberSaveable(page, count) { mutableStateOf(false) }
     val target = input.toIntOrNull()?.takeIf { it in 1..total }
@@ -64,21 +67,22 @@ internal fun paginationItems(page: Int, count: Int): List<Int?> {
     }
     Column(Modifier.fillMaxWidth().testTag("page-controls").padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        FlowRow(Modifier.fillMaxWidth().then(indicator?.background(current, items) ?: Modifier),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            paginationItems(current, total).forEach { item ->
+            items.forEachIndexed { slot, item ->
                 if (item == null) Box(Modifier.width(20.dp).height(48.dp), contentAlignment = Alignment.Center) { Text("…") }
                 else {
                     val active = item == current
                     AppTextButton(onClick = { if (!active) onChange(item) },
-                        modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).localizedSemantics { l ->
+                        modifier = (indicator?.target(item, slot) ?: Modifier).heightIn(min = 48.dp).widthIn(min = 48.dp).localizedSemantics { l ->
                             selected = active
                             contentDescription = l("第 ${item + 1} 页")
                         },
                         shape = DefaultShapes.small,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         colors = ButtonDefaults.textButtonColors(
-                            containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+                            containerColor = if (active && indicator == null) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
                             contentColor = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)) {
                         Text("${item + 1}")
                     }
@@ -88,12 +92,14 @@ internal fun paginationItems(page: Int, count: Int): List<Int?> {
         CenteredPageNavigation(navigation = {
             Row(Modifier.testTag("page-navigation"), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppIconButton(onClick = { onChange(current - 1) }, enabled = current > 0, modifier = Modifier.size(48.dp)) {
+                AppIconButton(onClick = { onChange(current - 1) }, enabled = current > 0,
+                    modifier = (indicator?.takeIf { current > 0 }?.target(current - 1) ?: Modifier).size(48.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一页")
                 }
                 Text("第 ${current + 1} / $total 页", Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-                AppIconButton(onClick = { onChange(current + 1) }, enabled = current < total - 1, modifier = Modifier.size(48.dp)) {
+                AppIconButton(onClick = { onChange(current + 1) }, enabled = current < total - 1,
+                    modifier = (indicator?.takeIf { current < total - 1 }?.target(current + 1) ?: Modifier).size(48.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一页")
                 }
             }
@@ -115,7 +121,7 @@ internal fun paginationItems(page: Int, count: Int): List<Int?> {
                     placeholder = { Text("1–$total") }, isError = invalid,
                     supportingText = if (invalid) ({ Text("请输入 1–$total 的页码") }) else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { jump() }))
+                    onKeyboardAction = { jump() })
                 AppTextButton(onClick = { jump() }, enabled = target != null) { Text("跳转") }
             }
         }

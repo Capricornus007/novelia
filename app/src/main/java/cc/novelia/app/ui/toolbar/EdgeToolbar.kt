@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -86,8 +87,11 @@ import cc.novelia.app.ui.i18n.localizedSemantics
     val top = if(reading) max(safeTop, reader?.top ?: 0) else safeTop + with(density) { 64.dp.roundToPx() }
     // 阅读状态栏显隐、底部导航与阅读菜单的高度都不能重新定位圆点。
     val stableInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+    // 根容器已扣除可见系统栏。全屏时补上被隐藏的底部区域，保持圆点的窗口坐标不变。
+    val visibleInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val anchorInsets = EdgeToolbarInsets(left = stableInsets.getLeft(density, direction),
-        top = stableInsets.getTop(density), right = stableInsets.getRight(density, direction))
+        top = stableInsets.getTop(density), right = stableInsets.getRight(density, direction),
+        bottom = stableInsets.exclude(visibleInsets).getBottom(density))
     // 根容器已消费系统底部 inset；这里只排除应用自己的导航与阅读控件。
     val bottom = with(density) { navigationBarHeight.roundToPx() } + if(reading) reader?.bottom ?: 0 else 0
     EdgeToolbar(state.first, visible, state.second, entryId, left, right, top, bottom,

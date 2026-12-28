@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,6 +24,7 @@ import cc.novelia.app.ui.components.base.CachedAsyncContent
 import cc.novelia.app.ui.components.base.rememberCachedListState
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.book.BookRow
+import cc.novelia.app.ui.components.book.bookOpenAction
 import cc.novelia.app.ui.components.base.ChoiceRow
 import cc.novelia.app.ui.components.base.EmptyState
 import cc.novelia.app.ui.components.base.PageControls
@@ -62,7 +64,9 @@ private val syosetuGenres = listOf("恋爱：异世界", "恋爱：现实世界"
                 }
                 AppLazyColumn(state = scroll) {
                     if(cards.isEmpty()) item { EmptyState("这个榜单暂时没有作品", "可以切换周期或流派；榜单数据由原站获取。") }
-                    items(cards, key = { it.ref.key }, contentType = { "book" }) { book -> BookRow(book, { c.book(book.ref) }, showReadingProgress = false) }
+                    items(cards, key = { it.ref.key }, contentType = { "book" }) { book ->
+                        BookRow(book, bookOpenAction(book) { c.book(book.ref) }, showReadingProgress = false)
+                    }
                     item { PageControls(page, result.pageNumber) { page = it } }
                     item { AppTextButton(onClick = refresh, Modifier.fillMaxWidth()) { Text("刷新榜单") } }
                 }

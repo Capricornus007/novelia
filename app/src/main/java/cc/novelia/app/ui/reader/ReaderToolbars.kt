@@ -2,6 +2,7 @@
 package cc.novelia.app.ui.reader
 
 import cc.novelia.app.ui.components.base.AppTextField
+import cc.novelia.app.ui.components.base.searchClearIcon
 import cc.novelia.app.ui.components.base.appTextFieldColors
 import cc.novelia.app.ui.components.base.AppTextButton
 import cc.novelia.app.ui.components.base.AppOutlinedButton
@@ -16,11 +17,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,11 +34,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cc.novelia.app.data.model.ReaderSettings
 import cc.novelia.app.reader.*
 import cc.novelia.app.ui.feedback.Sticker
@@ -41,6 +51,7 @@ import cc.novelia.app.ui.theme.AppMotion
 import cc.novelia.app.ui.i18n.Icon
 import cc.novelia.app.ui.i18n.localizedSemantics
 import cc.novelia.app.ui.i18n.Text
+import cc.novelia.app.ui.theme.appControlShape
 import cc.novelia.app.ui.theme.isMonochromeTheme
 import cc.novelia.app.ui.theme.monochromeDivider
 
@@ -63,6 +74,81 @@ internal data class ReaderChapterSearchState(
     val matchCount: Int,
 )
 
+@Composable private fun ReaderTopOverlay(
+    menu: Boolean, reducedMotion: Boolean, modifier: Modifier,
+    toolbarBackground: Color, foreground: Color, tag: String,
+    content: @Composable () -> Unit,
+) {
+    ReaderOverlayVisibility(menu, modifier,
+        enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(AppMotion.Quick)) +
+            slideInVertically(tween(AppMotion.Standard)) { -it },
+        exit = if(reducedMotion) ExitTransition.None else fadeOut(tween(AppMotion.Exit)) +
+            slideOutVertically(tween(AppMotion.Release)) { -it }) {
+        Surface(Modifier.monochromeDivider(color = foreground).testTag(tag),
+            color = toolbarBackground, contentColor = foreground, content = content)
+    }
+}
+
+@Composable internal fun BookMatchNavigation(
+    state: BookSearchSession, enabled: Boolean, menu: Boolean, reducedMotion: Boolean,
+    toolbarBackground: Color, foreground: Color, modifier: Modifier, onHeightChanged: (Int) -> Unit,
+    onOpen: (Int) -> Unit, onResults: () -> Unit, onReturn: (() -> Unit)?, onClose: () -> Unit,
+) {
+    val count = state.result?.matches?.size ?: return
+    val index = state.selected
+    ReaderTopOverlay(menu, reducedMotion, modifier, toolbarBackground, foreground, "book-match-navigation") {
+        BoxWithConstraints(Modifier.fillMaxWidth().onSizeChanged { onHeightChanged(it.height) }
+            .windowInsetsPadding(TopAppBarDefaults.windowInsets).padding(horizontal = 4.dp)) {
+            val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val showTitle = maxWidth >= 256.dp + 108.dp * scale
+            val showReturnText = maxWidth >= 256.dp + 270.dp * scale
+            val colors = IconButtonDefaults.iconButtonColors(contentColor = foreground,
+                disabledContentColor = foreground.copy(alpha = .38f))
+            val mono = isMonochromeTheme()
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppIconButton(onClick = onResults, enabled = enabled, colors = colors) {
+                    Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, "返回搜索结果")
+                }
+                if(showTitle) Column(Modifier.weight(1f).padding(start = 4.dp, end = 12.dp)) {
+                    Text(state.query.trim(), style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text("整本搜索", style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        color = foreground.copy(alpha = if(mono) 1f else .72f))
+                }
+                Surface(modifier = if(showTitle) Modifier else Modifier.weight(1f),
+                    shape = appControlShape(CircleShape), contentColor = foreground,
+                    color = if(mono) Color.Transparent else foreground.copy(alpha = .08f),
+                    border = if(mono) BorderStroke(1.dp, foreground) else null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        AppIconButton(onClick = { onOpen(index - 1) }, enabled = enabled && index > 0, colors = colors) {
+                            Icon(Icons.Outlined.ChevronLeft, "全书上一处")
+                        }
+                        Text("${index + 1} / $count", style = MaterialTheme.typography.labelLarge,
+                            modifier = if(showTitle) Modifier else Modifier.weight(1f, fill = false),
+                            textAlign = TextAlign.Center, maxLines = 2)
+                        AppIconButton(onClick = { onOpen(index + 1) }, enabled = enabled && index < count - 1, colors = colors) {
+                            Icon(Icons.Outlined.ChevronRight, "全书下一处")
+                        }
+                    }
+                }
+                if(onReturn != null) {
+                    val returnTag = Modifier.testTag("reader-return-to-reading")
+                    if(showReturnText) AppTextButton(onClick = onReturn, modifier = returnTag.padding(start = 8.dp),
+                        enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) {
+                        Icon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(18.dp))
+                        Text("回到刚才阅读处", Modifier.padding(start = 6.dp))
+                    } else AppIconButton(onClick = onReturn, modifier = returnTag, enabled = enabled, colors = colors) {
+                        Icon(Icons.AutoMirrored.Outlined.Undo, "回到刚才阅读处")
+                    }
+                }
+                AppIconButton(onClick = onClose, colors = colors) {
+                    Icon(Icons.Outlined.Close, "退出结果浏览")
+                }
+            }
+        }
+    }
+}
+
 /** 工具栏只展示页面投影并发出事件；搜索任务、导航和保存仍由阅读会话持有。 */
 @Composable internal fun ReaderTopToolbar(
     state: ReaderTopToolbarState, search: ReaderChapterSearchState,
@@ -73,8 +159,7 @@ internal data class ReaderChapterSearchState(
     onQueryChange: (String) -> Unit, onFind: (Int) -> Unit, onBookSearch: () -> Unit,
 ) {
     val monochrome = isMonochromeTheme()
-    ReaderOverlayVisibility(menu, modifier, enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(AppMotion.Quick)) + slideInVertically(tween(AppMotion.Standard)) { -it }, exit = if(reducedMotion) ExitTransition.None else fadeOut(tween(AppMotion.Exit)) + slideOutVertically(tween(AppMotion.Release)) { -it }) {
-        Surface(Modifier.monochromeDivider(color = foreground).testTag("reader-top-toolbar"), color = toolbarBackground, contentColor = foreground) {
+    ReaderTopOverlay(menu, reducedMotion, modifier, toolbarBackground, foreground, "reader-top-toolbar") {
         // 此高度仅用于把搜索结果放在浮层下方。
         Column(Modifier.onSizeChanged { onHeightChanged(it.height) }) {
             TopAppBar(title = { Text(state.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) }, navigationIcon = {
@@ -89,9 +174,9 @@ internal data class ReaderChapterSearchState(
                 }
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent, titleContentColor = foreground, actionIconContentColor = foreground, navigationIconContentColor = foreground))
             if(state.translationUpdated) AppTextButton(onClick = onRefresh, enabled = !state.leaving, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Text("本书有新的译文，可刷新本章") }
-            if(state.showReturnPoint) AppTextButton(onClick = onReturnToReading, enabled = state.returnEnabled,
+            if(state.showReturnPoint && !search.visible) AppTextButton(onClick = onReturnToReading, enabled = state.returnEnabled,
                 colors = ButtonDefaults.textButtonColors(contentColor = foreground), modifier = Modifier.testTag("reader-return-to-reading")) {
-                Icon(Icons.Outlined.Undo, null, Modifier.size(18.dp)); Text("回到刚才阅读处", Modifier.padding(start = 6.dp))
+                Icon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(18.dp)); Text("回到刚才阅读处", Modifier.padding(start = 6.dp))
             }
             AnimatedVisibility(search.visible,
                 enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(AppMotion.Quick)) + expandVertically(tween(AppMotion.Standard), expandFrom = Alignment.Top),
@@ -100,7 +185,9 @@ internal data class ReaderChapterSearchState(
                 Column {
                 Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     AppTextField(search.query, onQueryChange, label = { Text("搜索本章段落") }, singleLine = true, modifier = Modifier.weight(1f), enabled = search.visible,
+                        trailingIcon = searchClearIcon(search.query, { onQueryChange("") }, enabled = search.visible),
                         colors = appTextFieldColors().copy(
+                            focusedTrailingIconColor = foreground, unfocusedTrailingIconColor = foreground,
                             focusedTextColor = foreground, unfocusedTextColor = foreground,
                             focusedContainerColor = foreground.copy(alpha = .14f),
                             unfocusedContainerColor = foreground.copy(alpha = .07f),
@@ -118,11 +205,25 @@ internal data class ReaderChapterSearchState(
                     AppTextButton(onClick = { onFind(-1) }, enabled = !search.finding, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Text("上一处") }
                     AppTextButton(onClick = { onFind(1) }, enabled = !search.finding, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Text("下一处") }
                 }
-                AppTextButton(onClick = onBookSearch, Modifier.padding(horizontal = 12.dp), colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Text("整本搜索（本地 / 已缓存章节）") }
+                AppTextButton(onClick = onBookSearch, modifier = Modifier.padding(horizontal = 12.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Text("整本搜索（本地 / 已缓存章节）") }
                 }
             }
         }
-        }
+    }
+}
+
+/** 章末要能滑到菜单上方。用相同的控件尺寸计算留白，避免菜单收起时滚动范围变短。 */
+internal object ReaderMenuLayout {
+    val controlSize = 48.dp
+    val seekPadding = 8.dp
+    val singleRowWidth = controlSize * 6
+
+    fun actionsPerRow(width: Dp) = if (width < singleRowWidth) 3 else 6
+
+    fun endClearance(width: Dp, showProgressBar: Boolean): Dp {
+        val actions = controlSize * (6 / actionsPerRow(width))
+        return if (showProgressBar) actions + seekPadding + controlSize * 2 else actions
     }
 }
 
@@ -133,11 +234,9 @@ internal data class ReaderBottomToolbarState(
     val previousChapterEnabled: Boolean,
     val nextChapterEnabled: Boolean,
     val nextIsVolume: Boolean,
-    val bookmarkEnabled: Boolean,
-    val bookmarked: Boolean,
     val reading: ReaderBarState,
     val wide: Boolean,
-    val cached: Boolean,
+    val seekOrigin: Float? = null,
 )
 
 @Composable internal fun ReaderBottomToolbar(
@@ -146,7 +245,7 @@ internal data class ReaderBottomToolbarState(
     modifier: Modifier, onHeightChanged: (Int) -> Unit,
     onPage: (Int) -> Unit, onSeek: (Float) -> Unit, onSeekFocusChanged: (Boolean) -> Unit,
     onPreviousChapter: () -> Unit, onNextChapter: () -> Unit, onToc: () -> Unit,
-    onBookmark: () -> Unit, onPreferences: () -> Unit,
+    onBookmark: () -> Unit, onReferences: () -> Unit, onPreferences: () -> Unit,
     speechControls: (@Composable () -> Unit)? = null, onSpeechHeightChanged: (Int) -> Unit = {},
     onChapterTitle: () -> Unit = {},
     onPageButtonsHeightChanged: (Int) -> Unit = {}, onUndoSeek: (() -> Unit)? = null,
@@ -171,21 +270,35 @@ internal data class ReaderBottomToolbarState(
         ReaderOverlayVisibility(menu, Modifier, enter = if(reducedMotion) EnterTransition.None else fadeIn(tween(AppMotion.Quick)) + slideInVertically(tween(AppMotion.Standard)) { it }, exit = if(reducedMotion) ExitTransition.None else fadeOut(tween(AppMotion.Exit)) + slideOutVertically(tween(AppMotion.Release)) { it }) {
             Surface(Modifier.monochromeDivider(atTop = true, color = foreground), color = toolbarBackground, contentColor = foreground) {
                 Column(if(persistentControls) Modifier else Modifier.navigationBarsPadding()) {
-                    if(settings.showProgressBar) ReaderSeekBar(state.reading.progress,
+                    if(settings.showProgressBar) ReaderSeekBar(state.reading.progress(),
                         pageCount = if(settings.staticPagination && state.reading.pageReady) state.reading.pageCount else null,
                         enabled = state.seekEnabled,
-                        foreground = foreground, onSeek = onSeek, onUndoSeek = onUndoSeek, modifier = Modifier.padding(top = 8.dp).onFocusChanged { onSeekFocusChanged(it.hasFocus) })
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        AppIconButton(onClick = onPreviousChapter, enabled = state.previousChapterEnabled) { Icon(Icons.Outlined.SkipPrevious, "上一章") }
-                        AppTextButton(onClick = onToc, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Icon(Icons.Outlined.FormatListBulleted, null, Modifier.size(18.dp)); Text(if(state.wide && settings.showWideToc) " 收起目录" else " 目录") }
-                        AppIconButton(onClick = onBookmark, enabled = state.bookmarkEnabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                            Icon(if(state.bookmarked) Icons.Outlined.BookmarkAdded else Icons.Outlined.BookmarkAdd, if(state.bookmarked) "已保存书签" else "保存书签")
+                        foreground = foreground, onSeek = onSeek, onUndoSeek = onUndoSeek,
+                        originFraction = state.seekOrigin, trackBackground = toolbarBackground,
+                        modifier = Modifier.padding(top = ReaderMenuLayout.seekPadding).onFocusChanged { onSeekFocusChanged(it.hasFocus) })
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        // 优先保留六个操作的触控区域，窄屏仅收紧间距和省略目录文字。
+                        val closeToc = state.wide && settings.showWideToc
+                        val tocLabel = if(closeToc) "收起目录" else "目录"
+                        val labelWidth = with(LocalDensity.current) { (if(closeToc) 60.sp else 30.sp).toDp() }
+                        val buttonWidth = ReaderMenuLayout.controlSize
+                        val button = Modifier.size(buttonWidth)
+                        val minimumWidth = ReaderMenuLayout.singleRowWidth
+                        val inset = ((maxWidth - minimumWidth) / 2).coerceIn(0.dp, 12.dp)
+                        val showTocLabel = maxWidth - inset * 2 >= buttonWidth * 5 + 44.dp + labelWidth
+                        FlowRow(Modifier.fillMaxWidth().padding(horizontal = inset), maxItemsInEachRow = ReaderMenuLayout.actionsPerRow(maxWidth),
+                            horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                            AppIconButton(onClick = onPreviousChapter, modifier = button, enabled = state.previousChapterEnabled) { Icon(Icons.Outlined.SkipPrevious, "上一章") }
+                            if(showTocLabel) AppTextButton(onClick = onToc, contentPadding = PaddingValues(horizontal = 8.dp), colors = ButtonDefaults.textButtonColors(contentColor = foreground)) {
+                                Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, null, Modifier.size(18.dp))
+                                Text(" $tocLabel", maxLines = 1)
+                            } else AppIconButton(onClick = onToc, modifier = button) { Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, tocLabel) }
+                            AppIconButton(onClick = onBookmark, modifier = button) { Icon(Icons.Outlined.Bookmarks, "本书书签与批注") }
+                            AppIconButton(onClick = onReferences, modifier = button) { Icon(Icons.Outlined.Badge, "角色与术语速查") }
+                            AppIconButton(onClick = onPreferences, modifier = button) { Icon(Icons.Outlined.TextFields, "阅读设置") }
+                            AppIconButton(onClick = onNextChapter, modifier = button, enabled = state.nextChapterEnabled) { Icon(Icons.Outlined.SkipNext, if(state.nextIsVolume) "下一分卷" else "下一章") }
                         }
-                        AppIconButton(onClick = onPreferences) { Icon(Icons.Outlined.TextFields, "阅读设置") }
-                        AppIconButton(onClick = onNextChapter, enabled = state.nextChapterEnabled) { Icon(Icons.Outlined.SkipNext, if(state.nextIsVolume) "下一分卷" else "下一章") }
                     }
-                    val toolbarHint = if(settings.tapPageTurn) "点击中间区域收起工具栏" else "点击正文收起工具栏"
-                    Text(if(settings.staticPagination) "${if(settings.eInkMode) "电子纸" else "分页阅读"} · $toolbarHint" else "${if(state.cached) "本地内容 · " else ""}$toolbarHint", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp), style = MaterialTheme.typography.labelSmall, color = foreground)
                 }
             }
         }

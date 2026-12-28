@@ -7,7 +7,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -29,7 +29,7 @@ internal class BookCoverActions(val cover: CustomBookCover?, val busy: Boolean, 
     val cover = rememberCustomBookCover(ref)
     var busy by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if(uri != null && !busy) c.action("已更换本机封面") {
+        if(uri != null && !busy) c.action {
             busy = true
             try {
                 c.store.bookCovers.replace(ref) {
@@ -49,7 +49,7 @@ internal class BookCoverActions(val cover: CustomBookCover?, val busy: Boolean, 
     BookCoverActions(cover, busy, choose = {
         if(linkedWenkuId == null) chooseLocal() else choosingSource = true
     }, restore = {
-        c.action("已恢复默认封面") {
+        c.action {
             busy = true
             try { withContext(Dispatchers.IO) { c.store.bookCovers.restoreDefault(ref) } }
             finally { busy = false }

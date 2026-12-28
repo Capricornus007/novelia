@@ -5,7 +5,11 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.CharacterStyle
+import android.text.style.ClickableSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -27,6 +31,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cc.novelia.app.data.model.FontChoice
+import cc.novelia.app.data.model.LanguageFonts
+import cc.novelia.app.reader.RecommendedFonts
 import cc.novelia.app.ui.markdown.HeadingAnchorSpan
 import cc.novelia.app.ui.markdown.MarkdownAnchors
 import cc.novelia.app.ui.markdown.MarkdownText
@@ -78,15 +85,16 @@ class SiteMarkdownInteractionTest {
     private lateinit var root: View
     private lateinit var nav: NavHostController
 
-    private fun show(source: String, theme: String = "light", localImageFixture: Boolean = false, imageHandler: SchemeHandler? = null, documentUrl: String? = null, articleList: Boolean = false) {
+    private fun show(source: String, theme: String = "light", localImageFixture: Boolean = false, imageHandler: SchemeHandler? = null, documentUrl: String? = null,
+        articleList: Boolean = false, fonts: LanguageFonts = LanguageFonts()) {
         val app = instrumentation.targetContext.applicationContext as NoveliaApplication
         compose.setContent {
-            NoveliaTheme(theme) {
+            NoveliaTheme(theme, interfaceFonts = fonts) {
                 root = LocalView.current
                 nav = rememberNavController()
                 val scope = rememberCoroutineScope()
                 val c = remember { AppController(app, nav, scope, SnackbarHostState()) }
-                val standard = rememberMarkdownRenderer(c)
+                val standard = rememberMarkdownRenderer(c, documentUrl)
                 val renderer = remember(standard, localImageFixture) {
                     if (!localImageFixture && imageHandler == null) standard else Markwon.builderNoCore(app).usePlugins(standard.plugins.map {
                         // 使用生产渲染器，并通过文件加载器提供离线测试资源。
@@ -116,6 +124,57 @@ class SiteMarkdownInteractionTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun recommendedFontsKeepChineseAndNumericCommentLinesOnTheSameBaselineGrid() {
+        val lines = listOf("有洁癖的可以避雷本作", "这部的设定是青楼类型", "我推荐33话", "想要浅尝辄止的话",
+            "思维和38话", "这个在r18里", "这类作品的心理分析", "还有架空组织")
+        val comment = "这部作品的讨论提到了好几个章节，我推荐33话，其中的人物对话很自然。" +
+            "接下来还有一段心理描写，结合38话里和其他角色的对话，可以看出这段经历对人物的影响。"
+        show((lines + comment.repeat(4)).joinToString("\n"), fonts = RecommendedFonts.fonts)
+        compose.waitUntil(10_000) { textView().renderedFonts?.loading == false }
+        compose.runOnIdle {
+            val layout = textView().layout
+            assertTrue("长评论应在视口内自动换行", layout.lineCount > lines.size + 1)
+            val steps = (1 until layout.lineCount).map { layout.getLineBaseline(it) - layout.getLineBaseline(it - 1) }
+            assertTrue("评论基线间距（px）$steps", steps.max() - steps.min() <= 1)
+        }
+    }
+
+    @Test fun japaneseWordInChineseReviewUsesOnlyItsOwnFontAndPreservesTheLink() =
+        checkMixedReview(LanguageFonts(chinese = FontChoice("sans-serif"), japanese = FontChoice("serif")))
+
+    @Test fun japaneseWordInChineseReviewHasItsOwnLocaleWithSystemFonts() = checkMixedReview(LanguageFonts())
+
+    private fun checkMixedReview(fonts: LanguageFonts) {
+        val title = "死也永远是好朋友（物理）"
+        val word = "曇らせ"
+        show("- [我原本想欺负最讨厌的女同学而吻了她](https://n.novelia.cc/wenku/abc123)：最近一段时间没看过这么爽的作品了。\n" +
+            "- [$title](https://n.novelia.cc/wenku/def456)：超时空辉夜姬同人，$word，最新章感觉总算要开始重力展开了（？）",
+            theme = "dark", fonts = fonts)
+        compose.runOnIdle {
+            val view = textView()
+            val text = view.text as Spanned
+            val wordStart = text.indexOf(word)
+            val titleStart = text.indexOf(title)
+            assertTrue(wordStart > titleStart && titleStart >= 0)
+            val link = text.getSpans(titleStart, titleStart + 1, ClickableSpan::class.java).single()
+            assertEquals(titleStart, text.getSpanStart(link))
+            assertEquals(titleStart + title.length, text.getSpanEnd(link))
+            for (i in titleStart until text.length) {
+                val japanese = i in wordStart until wordStart + word.length
+                val paint = TextPaint(view.paint).apply { linkColor = view.linkTextColors.defaultColor }
+                text.getSpans(i, i + 1, CharacterStyle::class.java).forEach { it.updateDrawState(paint) }
+                assertEquals("字形位置 $i", if (japanese) "ja" else "zh", paint.textLocale.language)
+                if (fonts.chinese != null) assertEquals(if (japanese) Typeface.SERIF else Typeface.SANS_SERIF, paint.typeface)
+                if (i == titleStart) {
+                    assertTrue(paint.isUnderlineText)
+                    assertEquals(view.linkTextColors.defaultColor, paint.color)
+                }
+            }
+        }
+        tap(title)
+        compose.onNodeWithText("站内书籍").assertIsDisplayed()
     }
 
     @Test fun localDirectoryLinksScrollWithinTheSameArticleIncludingClosedSections() {
@@ -323,6 +382,33 @@ class SiteMarkdownInteractionTest {
         compose.onNodeWithTag("site-markdown").performTouchInput {
             advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 50)
             click(offset)
+        }
+    }
+
+    @Test fun forumRatingsOccupyOneRowOfFiveStarsWithDefaultFonts() = checkRatingWidths(LanguageFonts())
+
+    @Test fun forumRatingsOccupyOneRowOfFiveStarsWithSystemFonts() =
+        checkRatingWidths(LanguageFonts(english = FontChoice("system")), body = "书评：かな")
+
+    @Test fun forumRatingsOccupyOneRowOfFiveStarsWithCustomFonts() =
+        checkRatingWidths(LanguageFonts(english = FontChoice("serif")))
+
+    private fun checkRatingWidths(fonts: LanguageFonts, body: String = "书评") {
+        show("::: star 5\n\n$body\n\n::: star 4.5",
+            documentUrl = "https://forum.novelia.cc/p/123", fonts = fonts)
+        compose.runOnIdle {
+            val view = textView()
+            val text = view.text as Spanned
+            val ratings = text.getSpans(0, text.length, RatingSpan::class.java).sortedBy(text::getSpanStart)
+            assertEquals(listOf(5.0, 4.5), ratings.map { it.value })
+            for (rating in ratings) {
+                val start = text.getSpanStart(rating)
+                val end = text.getSpanEnd(rating)
+                val line = view.layout.getLineForOffset(start)
+                assertEquals(line, view.layout.getLineForOffset(end - 1))
+                val fiveStarWidth = rating.getSize(view.paint, text, start, end, null).toFloat()
+                assertEquals(fiveStarWidth, view.layout.getLineWidth(line), 1f)
+            }
         }
     }
 

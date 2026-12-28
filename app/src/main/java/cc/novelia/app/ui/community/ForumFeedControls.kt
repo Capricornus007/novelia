@@ -3,6 +3,7 @@ package cc.novelia.app.ui.community
 
 import cc.novelia.app.ui.components.base.AppTextField
 import cc.novelia.app.ui.components.base.FilterPanelVisibility
+import cc.novelia.app.ui.components.base.searchClearIcon
 import cc.novelia.app.ui.theme.DefaultShapes
 import cc.novelia.app.ui.components.base.AppPageTabs
 
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,7 +51,7 @@ import cc.novelia.app.ui.i18n.Text
     val focusManager = LocalFocusManager.current
     Column {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+            Text(title, Modifier.weight(1f).testTag("forum-feed-title"), style = MaterialTheme.typography.titleSmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             actions()
             AppIconButton(onClick = { if(expanded) focusManager.clearFocus(); onExpanded(!expanded) },
@@ -64,7 +66,7 @@ import cc.novelia.app.ui.i18n.Text
         FilterPanelVisibility(expanded) {
             AppTextField(search, onSearch, enabled = expanded, label = { Text(searchLabel) }, singleLine = true,
                 leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = { if(search.isNotEmpty()) AppIconButton(onClick = { onSearch("") }, enabled = expanded) { Icon(Icons.Outlined.Close, "清空搜索") } },
+                trailingIcon = searchClearIcon(search, { onSearch("") }, enabled = expanded),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("forum-search-input"),
                 shape = DefaultShapes.extraLarge)
         }

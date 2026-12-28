@@ -1,6 +1,10 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package cc.novelia.app.ui.reader
 
+import cc.novelia.app.ui.notes.ink
+
+import cc.novelia.app.ui.theme.LanguageFontFaces
+import cc.novelia.app.data.model.FontLanguage
 import cc.novelia.app.ui.components.base.AppTextButton
 import android.animation.ValueAnimator
 import android.graphics.Typeface
@@ -44,7 +48,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -65,6 +68,9 @@ import coil3.request.ImageRequest
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -172,30 +178,64 @@ private class SecondaryOpacity(private val alpha: Float) : CharacterStyle(), Upd
  * 拼接标签、缩进和语言分隔符的顺序必须与 paragraphPartStarts 一致，才能复用搜索字符锚点。
  * 返回的段落、布局与页表属于同一测量快照，显示时不能与新一轮内容混用。
  */
-internal fun measureEInkChapter(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int, density: Density,
-    readerTypeface: Typeface = Typeface.SANS_SERIF, title: String = "", checkCancelled: () -> Unit = {}): MeasuredEInkChapter {
-    val measured = measureChapterLines(paragraphs, settings, width, height, density, readerTypeface, title, checkCancelled)
+internal suspend fun measurePagedChapter(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int, density: Density,
+    readerTypeface: Typeface = Typeface.SANS_SERIF, title: String = "", faces: LanguageFontFaces = LanguageFontFaces.uniform(readerTypeface),
+    titleLanguage: FontLanguage? = null, checkCancelled: () -> Unit = {}): MeasuredEInkChapter {
+    val measured = measureChapterLines(paragraphs, settings, width, height, density, faces, title, titleLanguage, checkCancelled)
     val paired = paragraphs.indices.filterTo(mutableSetOf()) { paragraphs[it].parts.size > 1 }
     val gap = with(density) { settings.resolvedParagraphSpacing.dp.roundToPx() }
     return MeasuredEInkChapter(paragraphs, measured.layouts, paginateLines(measured.lines, height, gap, paired, checkCancelled))
 }
 
-internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int,
-    density: Density, readerTypeface: Typeface, title: String, checkCancelled: () -> Unit): MeasuredChapterLines {
+/** 长章按连续段落分组。画笔和文本只在各自任务内创建，按原顺序合并后再统一分页。 */
+internal suspend fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: ReaderSettings, width: Int, height: Int,
+    density: Density, faces: LanguageFontFaces, title: String, titleLanguage: FontLanguage?, checkCancelled: () -> Unit,
+    maxWorkers: Int = Runtime.getRuntime().availableProcessors().coerceIn(1, 3)): MeasuredChapterLines {
+    val workers = if(paragraphs.size < 32 || maxWorkers <= 1) 1 else {
+        val characters = paragraphs.sumOf { paragraph -> paragraph.parts.sumOf { it.text.length.toLong() } }
+        (characters / 32_000).coerceIn(1L, maxWorkers.toLong()).toInt()
+    }
+    if(workers == 1) return measureChapterRange(paragraphs, paragraphs.indices, settings, width, height, density,
+        faces, title, titleLanguage, checkCancelled)
+    return coroutineScope {
+        val chunks = (0 until workers).map { worker ->
+            async(Dispatchers.Default) {
+                val range = worker * paragraphs.size / workers until (worker + 1) * paragraphs.size / workers
+                val task = currentCoroutineContext()
+                measureChapterRange(paragraphs, range, settings, width, height, density, faces, title, titleLanguage) {
+                    task.ensureActive()
+                    checkCancelled()
+                }
+            }
+        }.awaitAll()
+        val layouts = LinkedHashMap<Int, StaticLayout>(paragraphs.size)
+        val lines = ArrayList<PageLine>(chunks.sumOf { it.lines.size })
+        for(chunk in chunks) {
+            checkCancelled()
+            layouts.putAll(chunk.layouts)
+            lines.addAll(chunk.lines)
+        }
+        MeasuredChapterLines(layouts, lines)
+    }
+}
+
+private fun measureChapterRange(paragraphs: List<ReadingParagraph>, range: IntRange, settings: ReaderSettings, width: Int,
+    height: Int, density: Density, faces: LanguageFontFaces, title: String, titleLanguage: FontLanguage?,
+    checkCancelled: () -> Unit): MeasuredChapterLines {
     val layouts = mutableMapOf<Int, StaticLayout>()
     val typography = settings.readerTypography(density)
     val lineSpacingPx = with(density) { typography.lineSpacing.dp.toPx() }
     val letterSpacingPx = with(density) { typography.letterSpacing.dp.toPx() }
     val lines = mutableListOf<PageLine>()
-    chapterHeading(title, paragraphs)?.let { heading ->
+    if(range.first == 0) chapterHeading(title, paragraphs)?.let { heading ->
         checkCancelled()
         val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             textSize = with(density) { (typography.fontSize * 1.25f).dp.toPx() }
             letterSpacing = letterSpacingPx / textSize
             color = android.graphics.Color.BLACK
-            typeface = Typeface.create(readerTypeface, Typeface.BOLD)
+            typeface = Typeface.create(faces.baseTypeface, Typeface.BOLD)
         }
-        val layout = readerNativeLayout(heading, paint, width, lineSpacingPx)
+        val layout = readerNativeLayout(SpannableStringBuilder(heading).apply { faces.applyTo(this, hint = titleLanguage, emphasis = Typeface.BOLD) }, paint, width, lineSpacingPx)
         layouts[CHAPTER_HEADING_PARAGRAPH] = layout
         for(line in 0 until layout.lineCount) {
             checkCancelled()
@@ -203,8 +243,9 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
                 layout.getLineBottom(line) - layout.getLineTop(line))
         }
     }
-    paragraphs.forEachIndexed { index, paragraph ->
+    for(index in range) {
         checkCancelled()
+        val paragraph = paragraphs[index]
         if (paragraph.imageUrl != null || paragraph.localImageId != null) {
             lines += PageLine(index, 0, 0, height, image = true)
         } else {
@@ -218,8 +259,9 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
                 text.append(settings.indentText)
                 val bodyStart = text.length
                 text.append(part.text)
-                val styledPart = part.withInlinePreferences(settings)
-                text.addReaderInline(styledPart, bodyStart, width)
+                val styledPart = if(part.inline.isEmpty()) part else part.withInlinePreferences(settings)
+                if(styledPart.inline.isNotEmpty()) text.addReaderInline(styledPart, bodyStart, width, faces)
+                faces.applyTo(text, partStart, text.length, part.fontLanguage)
                 if (part.secondary) {
                     text.setSpan(SecondaryOpacity(settings.secondaryAlpha), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     text.setSpan(ReaderTextSizeSpan(with(density) { typography.partFontSize(true).dp.toPx() }, letterSpacingPx), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -235,7 +277,7 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
                 textSize = with(density) { typography.fontSize.dp.toPx() }
                 letterSpacing = letterSpacingPx / textSize
                 color = android.graphics.Color.BLACK
-                typeface = Typeface.create(readerTypeface, if (settings.weight) Typeface.BOLD else Typeface.NORMAL)
+                typeface = faces.baseTypeface
             }
             val layout = readerNativeLayout(text, paint, width, lineSpacingPx)
             layouts[index] = layout
@@ -259,10 +301,10 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
     onToggleMenu: () -> Unit, onSelect: (ReadingParagraph) -> Unit, onPage: (Int) -> Unit,
     background: Color = Color.White, foreground: Color = Color.Black,
     activeMatch: ReadingTextMatch? = null,
-    annotations: List<ReadingTextMatch> = emptyList(),
+    annotations: List<ReaderAnnotation> = emptyList(),
     highlightLayers: List<ReaderHighlightLayer> = listOfNotNull(activeMatch?.let { ReaderHighlightLayer(it, 1f) }),
     interactionEnabled: Boolean = true, contentPadding: PaddingValues = PaddingValues(0.dp), onNavigate: () -> Unit = {},
-    onNote: (String) -> Unit = {}, chapterTitle: String = "", onLink: (String) -> Unit = {},
+    onNote: (String) -> Unit = {}, chapterTitle: String = "", titleLanguage: FontLanguage? = null, onLink: (String) -> Unit = {},
     pageColumns: Int = 1, verticalFolds: List<IntRect> = emptyList(),
     onOpenImage: ((ReadingParagraph) -> Unit)? = null,
 ) {
@@ -284,7 +326,9 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
     var expandedImage by remember { mutableStateOf<Pair<Any, String?>?>(null) }
     val animate = !settings.eInkMode && !LocalEInkMode.current && !LocalReducedMotion.current && ValueAnimator.areAnimatorsEnabled()
     val turnDuration = if(columns == 2) AppMotion.Quick else AppMotion.Standard
-    var pageOffset by remember { mutableFloatStateOf(0f) }
+    // 旧页的图层可能比页码提交晚一帧退出。让它保留终点位移，新页从零开始。
+    val pageShift = remember(state, state.pageIndex, columns) { mutableFloatStateOf(0f) }
+    var pageOffset by pageShift
     var dragAxis by remember { mutableIntStateOf(0) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var transitionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -333,8 +377,11 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
                 if(direction != 0) {
                     gestureTarget = state.pageIndex + direction * state.visiblePageCount
                     latestPage(direction)
+                    if(gestureTarget != state.pageIndex) {
+                        gestureTarget = null
+                        pageOffset = 0f
+                    }
                 }
-                pageOffset = 0f
             }
         }
     }
@@ -351,7 +398,7 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
         modifier.background(background).clipToBounds()
             .readerTapFeedback(tapNavigation, foreground, eInk)
             .readerTapNavigation(tapNavigation)
-            .pointerInput(settings.horizontalPageTurn, columns, animate, canInteract, pageTurnAxis) {
+            .pointerInput(settings.horizontalPageTurn, pageShift, animate, canInteract, pageTurnAxis) {
                 if(!canInteract || !settings.horizontalPageTurn) return@pointerInput
                 var total = androidx.compose.ui.geometry.Offset.Zero
                 var axisLocked = false
@@ -409,7 +456,7 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
         } else null
         val width = spread?.pageWidth ?: constraints.maxWidth.coerceAtLeast(1)
         val waitingForFoldPosition = trackFold && windowPosition == null
-        val typography = listOf(settings.readerTypography(density), settings.paragraphSpacing, settings.weight, settings.resolvedIndentSize, settings.parallel, settings.underline, settings.secondaryAlpha, font.typeface, font.loading,
+        val typography = listOf(settings.readerTypography(density), settings.paragraphSpacing, settings.resolvedIndentSize, settings.parallel, settings.underline, settings.secondaryAlpha, font, titleLanguage?.tag.orEmpty(),
             settings.showEpubRuby, settings.epubFootnotePopup, settings.showEpubStyles)
         val input = EInkMeasureInput(paragraphs, chapterTitle, typography, width, height, density.density, density.fontScale, columns)
         val measured by produceState<EInkMeasurement?>(null, input, waitingForFoldPosition) {
@@ -418,7 +465,7 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
             if (!font.loading && width != Constraints.Infinity && height != Constraints.Infinity) {
                 val next = withContext(Dispatchers.Default) {
                     val jobContext = currentCoroutineContext()
-                    measureEInkChapter(paragraphs, settings, width, height, density, font.typeface, chapterTitle) { jobContext.ensureActive() }
+                    measurePagedChapter(paragraphs, settings, width, height, density, title = chapterTitle, faces = font, titleLanguage = titleLanguage) { jobContext.ensureActive() }
                 }
                 state.install(next.pages, next.paragraphs, columns)
                 value = EInkMeasurement(input, next)
@@ -430,13 +477,15 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
         else {
             BoxWithConstraints(Modifier.fillMaxSize().testTag(if(columns == 2) "reader-dual-page" else "reader-single-page").clipToBounds().onSizeChanged { viewport = it }) {
                 val extent = (if(dragAxis == 0) constraints.maxWidth else constraints.maxHeight).toFloat()
-                val shift = if(animate) pageOffset * extent else 0f
-                val direction = swipePageDirection(shift, pageTurnAxis)
-                @Composable fun body(firstPage: Int, offset: Float, opacity: Float = 1f) {
+                // 只在相邻页改变时重组，逐帧的位移和透明度由图层读取。
+                val direction by remember(pageShift, animate, pageTurnAxis) {
+                    derivedStateOf { if(animate) swipePageDirection(pageOffset, pageTurnAxis) else 0 }
+                }
+                @Composable fun body(firstPage: Int, offset: () -> Float = { 0f }, opacity: () -> Float = { 1f }) {
                     val spreadModifier = Modifier.fillMaxSize().graphicsLayer {
-                            translationX = if(columns == 1 && dragAxis == 0) offset else 0f
-                            translationY = if(columns == 1 && dragAxis == 1) offset else 0f
-                            alpha = opacity
+                            translationX = if(columns == 1 && dragAxis == 0) offset() else 0f
+                            translationY = if(columns == 1 && dragAxis == 1) offset() else 0f
+                            alpha = opacity()
                         }.background(background)
                     @Composable fun page(index: Int, modifier: Modifier) {
                         PageBody(chapter.pages.getOrNull(index), chapter, settings, foreground, highlightLayers, annotations, density, context,
@@ -469,26 +518,26 @@ internal fun measureChapterLines(paragraphs: List<ReadingParagraph>, settings: R
                     // 折叠屏两侧的页框与中缝固定，正文在原位交叉淡化，不横跨折痕平移。
                     // 底层保持不透明，顶层连同纸张背景淡入，避免叠加透明度使背景闪烁。
                     if(animate && outgoing != null) {
-                        body(outgoing, 0f, if (background == Color.Transparent) abs(incomingOffset).coerceIn(0f, 1f) else 1f)
-                        body(state.pageIndex, 0f, (1f - abs(incomingOffset)).coerceIn(0f, 1f))
+                        body(outgoing, opacity = { if (background == Color.Transparent) abs(incomingOffset).coerceIn(0f, 1f) else 1f })
+                        body(state.pageIndex, opacity = { (1f - abs(incomingOffset)).coerceIn(0f, 1f) })
                     } else {
                         val neighbor = state.pageIndex + direction * state.visiblePageCount
                         val fadeCurrent = background == Color.Transparent && animate && direction != 0 && neighbor in chapter.pages.indices
-                        body(state.pageIndex, 0f, if (fadeCurrent) (1f - abs(pageOffset)).coerceIn(0f, 1f) else 1f)
+                        body(state.pageIndex, opacity = { if (fadeCurrent) (1f - abs(pageOffset)).coerceIn(0f, 1f) else 1f })
                         if(animate && direction != 0 && neighbor in chapter.pages.indices) {
-                            body(neighbor, 0f, abs(pageOffset).coerceIn(0f, 1f))
+                            body(neighbor, opacity = { abs(pageOffset).coerceIn(0f, 1f) })
                         }
                     }
                 } else if(animate && outgoing != null) {
                     val pageDirection = (state.pageIndex - outgoing).coerceIn(-1, 1) * pageTurnAxis
-                    body(outgoing, (incomingOffset - pageDirection) * extent)
-                    body(state.pageIndex, incomingOffset * extent)
+                    body(outgoing, offset = { (incomingOffset - pageDirection) * extent })
+                    body(state.pageIndex, offset = { incomingOffset * extent })
                 } else {
                     val neighbor = state.pageIndex + direction * state.visiblePageCount
                     if(direction != 0 && neighbor >= 0 && neighbor < chapter.pages.size) {
-                        body(neighbor, shift + direction * pageTurnAxis * extent)
+                        body(neighbor, offset = { (pageOffset + direction * pageTurnAxis) * extent })
                     }
-                    body(state.pageIndex, shift)
+                    body(state.pageIndex, offset = { if(animate) pageOffset * extent else 0f })
                 }
             }
         }
@@ -509,7 +558,7 @@ internal fun PageBody(
     settings: ReaderSettings,
     foreground: Color,
     highlightLayers: List<ReaderHighlightLayer>,
-    annotations: List<ReadingTextMatch>,
+    annotations: List<ReaderAnnotation>,
     density: Density,
     context: android.content.Context,
     tapNavigation: ReaderTapNavigation,
@@ -522,6 +571,7 @@ internal fun PageBody(
     modifier: Modifier = Modifier,
 ) {
 
+    val monochrome = LocalEInkMode.current || cc.novelia.app.ui.theme.isMonochromeTheme()
     // 连续行带可能同时露出超大单行和相邻行；分别缩放超大行，不能把整段一起压缩。
     val groups = remember(page, viewportHeight) {
         val result = mutableListOf<MutableList<PageLine>>()
@@ -565,40 +615,49 @@ internal fun PageBody(
                 // 超大系统字号可能使一行文字高于整个横屏视口；
                 // 此时缩放适配该行，避免裁切字形。
                 val drawScale = if(lines.size == 1) (viewportHeight.toFloat() / sliceHeight).coerceAtMost(1f) else 1f
+                val offsets = remember(paragraph, settings.parallel, settings.resolvedIndentSize) {
+                    paragraph?.let { paragraphPartStarts(it, settings).mapIndexed { part, start ->
+                        part to start + settings.resolvedIndentSize
+                    }.toMap() }.orEmpty()
+                }
+                val references = rememberParagraphReferences(paragraph)
+                val visibleTerms = remember(references, offsets, lines) {
+                    references.filter { mark ->
+                        val start = offsets.getValue(mark.part)
+                        start + mark.end > lines.first().start && start + mark.start < lines.last().end
+                    }
+                }
+                val referenceMask = remember(layout, offsets, visibleTerms, lines) {
+                    layout.referencePath(visibleTerms, offsets, lines.first().start, lines.last().end)
+                }
+                val geometry = remember(layout, top, drawScale, lines) {
+                    layout.markLayout(top, drawScale, lines.first().start, lines.last().end)
+                }
+                val strokes = rememberUnderlineStrokes(annotations.filter { it.match.paragraph == index }.associate { mark ->
+                    val base = offsets.getValue(mark.match.part)
+                    androidx.compose.ui.text.TextRange(base + mark.match.start, base + mark.match.end) to mark.color.ink(foreground, monochrome)
+                })
                 val visibleText = layout.text.subSequence(lines.first().start, lines.last().end).toString()
                 Canvas(Modifier.fillMaxWidth().height(with(density) { (sliceHeight * drawScale).toDp() }).clipToBounds()
                     .then(if(index == CHAPTER_HEADING_PARAGRAPH) Modifier.testTag("reader-page-chapter-title") else Modifier)
                     .localizedSemantics { l ->
                         text = AnnotatedString(visibleText)
                         if(index == CHAPTER_HEADING_PARAGRAPH) heading()
-                        val marked = layout.text as? Spanned
-                        customActions = marked?.readerAccessibilityActions(lines.first().start, lines.last().end, onNote, onLink)
-                            .orEmpty().map { CustomAccessibilityAction(l(it.label), it.action) }
                     }
                     .then(if(paragraph == null) Modifier.localizedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                         onClickLabel = "显示或收起阅读工具栏", onClick = tapNavigation::click)
-                    else Modifier.readerInlineActions({ position ->
+                    else Modifier.bodyTextActions(paragraph, offsets, { geometry }, { position ->
                         val action = position?.let { layout.inlineActionAt(it.x / drawScale, it.y / drawScale + top) }
                         if (action != null) action.activate(onNote, onLink) else tapNavigation.click()
-                    }, { onSelect(paragraph) }))) {
+                    }, { onSelect(paragraph) }, visibleTerms, tapNavigation::cancel) {
+                        (layout.text as? Spanned)?.readerAccessibilityActions(lines.first().start, lines.last().end, onNote, onLink).orEmpty()
+                    })) {
                     drawIntoCanvas { canvas ->
                         val native = canvas.nativeCanvas
                         native.save()
                         native.scale(drawScale, drawScale)
                         native.translate(0f, -top.toFloat())
-                        val annotationSpans = mutableListOf<UnderlineSpan>()
-                        val spannable = layout.text as? android.text.Spannable
                         if(paragraph != null) {
-                            annotations.filter { it.paragraph == index }.forEach { match ->
-                                val start = match.textOffset(paragraph, settings).coerceIn(0, layout.text.length)
-                                val end = (start + match.end - match.start).coerceIn(start, layout.text.length)
-                                val path = android.graphics.Path()
-                                layout.readerSelectionPath(start, end, path)
-                                native.drawPath(path, android.graphics.Paint().apply { color = foreground.copy(alpha = .1f).toArgb() })
-                                if(spannable != null) UnderlineSpan().also {
-                                    spannable.setSpan(it, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); annotationSpans += it
-                                }
-                            }
                             highlightLayers.filter { it.match.paragraph == index && it.match.end > it.match.start }.forEach { layer ->
                                 val match = layer.match
                                 val start = match.textOffset(paragraph, settings).coerceIn(0, layout.text.length)
@@ -609,7 +668,10 @@ internal fun PageBody(
                             }
                         }
                         layout.paint.color = foreground.toArgb()
-                        try { layout.draw(native) } finally { annotationSpans.forEach { spannable?.removeSpan(it) } }
+                        layout.drawReferenceText(native, referenceMask)
+                        strokes.forEach { stroke ->
+                            layout.drawNoteUnderline(native, stroke, 1.3.dp.toPx(), lines.first().start, lines.last().end)
+                        }
                         native.restore()
                     }
                 }

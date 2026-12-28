@@ -8,6 +8,47 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderPreferencesTest {
+    @Test fun resetCountsDistinctRulesAcrossActiveAndDormantModesEvenWhenDisabled() {
+        assertEquals(0, ReaderSettings().bookReplacementCount())
+        val regular = ReaderSettings(textReplacements = mapOf("甲" to "乙"), textReplacementsEnabled = false)
+        val eink = regular.withEInkMode(true)
+        assertEquals(1, eink.bookReplacementCount())
+        assertEquals(1, eink.copy(textReplacements = emptyMap()).bookReplacementCount())
+        val both = eink.copy(textReplacements = mapOf("甲" to "丙", "丁" to "戊")).withEInkMode(false)
+        assertEquals(3, both.bookReplacementCount())
+    }
+
+    @Test fun translationRefreshDefaultsOnAndPreservesBookAndModeChoices() {
+        val defaults = appJson.decodeFromString<ReaderSettings>("{}")
+        assertTrue(defaults.autoRefreshTranslations)
+        val manual = defaults.copy(autoRefreshTranslations = false)
+        val book = manual.withEInkMode(true).copy(autoRefreshTranslations = true).withEInkMode(false)
+        val state = LibraryState(reader = defaults, bookSettings = mapOf("syosetu/example" to book))
+        val restored = appJson.decodeFromString<LibraryState>(appJson.encodeToString(state))
+        val custom = restored.bookSettings.getValue("syosetu/example")
+        assertTrue(restored.reader.autoRefreshTranslations)
+        assertFalse(custom.autoRefreshTranslations)
+        assertTrue(custom.withEInkMode(true).autoRefreshTranslations)
+        assertEquals("自动刷新译文", cc.novelia.app.reader.readerSettingsDifferences(manual, defaults).single().label)
+        val backup = SettingsBackup(reader = manual)
+        assertEquals(backup, appJson.decodeFromString<SettingsBackup>(appJson.encodeToString(backup)))
+    }
+
+    @Test fun speechRatesKeepBothEndpointsAndTwoDecimalLabels() {
+        assertEquals(.25f, ReaderSettings.resolveSpeechRate(.1f), 0f)
+        assertEquals(4f, ReaderSettings.resolveSpeechRate(5f), 0f)
+        assertEquals(1f, ReaderSettings.resolveSpeechRate(Float.NaN), 0f)
+        assertEquals(1f, ReaderSettings().resolvedSpeechRate, 0f)
+        val options = ReaderSettings.SPEECH_RATE_OPTIONS
+        assertEquals(.25f, options.first(), 0f)
+        assertEquals(4f, options.last(), 0f)
+        assertTrue(options.zipWithNext().all { (a, b) -> a < b })
+        for((rate, label) in listOf(.25f to "0.25×", .9f to "0.9×", 1.25f to "1.25×", 4f to "4×")) {
+            assertEquals(rate, ReaderSettings.resolveSpeechRate(rate), 0f)
+            assertEquals(label, ReaderSettings.speechRateLabel(rate))
+        }
+    }
+
     @Test fun pageDirectionsAreIndependentAcrossPaginationModesAndReadingProfiles() {
         val legacy = appJson.decodeFromString<ReaderSettings>("""{"paginationMode":"auto"}""")
         assertFalse(legacy.rightToLeftPageTurn)
@@ -100,6 +141,18 @@ class ReaderPreferencesTest {
         val differences = cc.novelia.app.reader.readerSettingsDifferences(book, defaults)
         assertEquals("电子纸模式 · 字号", differences.single().label)
         assertEquals("27.0 sp", differences.single().book)
+    }
+
+    @Test fun referenceMarksDefaultOnAndPreserveExplicitChoicesWithoutChangingTextAnchors() {
+        val defaults = appJson.decodeFromString<ReaderSettings>("{}")
+        assertTrue(defaults.showReferenceMarks)
+        val custom = defaults.copy(showReferenceMarks = false)
+        val state = LibraryState(reader = defaults, bookSettings = mapOf("local/book" to custom))
+        assertEquals(state, appJson.decodeFromString<LibraryState>(appJson.encodeToString(state)))
+        assertFalse(custom.withEInkMode(true).withEInkMode(false).showReferenceMarks)
+        assertEquals("正文词条速查", cc.novelia.app.reader.readerSettingsDifferences(custom, defaults).single().label)
+        assertEquals(cc.novelia.app.data.webdav.WebDavProjection.anchorSource(defaults),
+            cc.novelia.app.data.webdav.WebDavProjection.anchorSource(custom))
     }
 
     @Test fun epubDisplaySwitchesPersistIndependentlyInDefaultsBookOverridesAndBackups() {
@@ -261,8 +314,16 @@ class ReaderPreferencesTest {
         assertEquals(128f, ReaderSettings(paragraphSpacing = 129f).resolvedParagraphSpacing, 0f)
     }
 
+    @Test fun toolbarsAreOpaqueUnlessAnExistingPreferenceSpecifiesTransparency() {
+        assertEquals(0f, ReaderSettings().resolvedToolbarTransparency, 0f)
+        assertEquals(0f, appJson.decodeFromString<ReaderSettings>("{}").toolbarTransparency, 0f)
+        val legacyInk = ReaderSettings(eInkMode = true, toolbarTransparency = .6f)
+        assertEquals(0f, legacyInk.withEInkMode(false).toolbarTransparency, 0f)
+        val saved = appJson.decodeFromString<ReaderSettings>("""{"toolbarTransparency":0.25}""")
+        assertEquals(.25f, saved.resolvedToolbarTransparency, 0f)
+    }
+
     @Test fun toolbarTransparencyMigratesAndPersistsAcrossModesBooksAndBackups() {
-        assertEquals(.25f, appJson.decodeFromString<ReaderSettings>("{}").toolbarTransparency, 0f)
         for (transparency in listOf(0f, .25f, .6f, 1f)) {
             val settings = ReaderSettings(toolbarTransparency = transparency)
             assertEquals(transparency, settings.withEInkMode(true).withEInkMode(false).toolbarTransparency, 0f)
@@ -277,8 +338,8 @@ class ReaderPreferencesTest {
     @Test fun importedToolbarTransparencyStaysWithinValidRenderingLimits() {
         assertEquals(0f, ReaderSettings(toolbarTransparency = -1f).resolvedToolbarTransparency, 0f)
         assertEquals(1f, ReaderSettings(toolbarTransparency = 2f).resolvedToolbarTransparency, 0f)
-        assertEquals(.25f, ReaderSettings(toolbarTransparency = Float.NaN).resolvedToolbarTransparency, 0f)
-        assertEquals(.25f, ReaderSettings(toolbarTransparency = Float.POSITIVE_INFINITY).resolvedToolbarTransparency, 0f)
+        assertEquals(0f, ReaderSettings(toolbarTransparency = Float.NaN).resolvedToolbarTransparency, 0f)
+        assertEquals(0f, ReaderSettings(toolbarTransparency = Float.POSITIVE_INFINITY).resolvedToolbarTransparency, 0f)
     }
 
     @Test fun eInkToggleRestoresBothProfilesWithoutOverwritingOtherPreferences() {

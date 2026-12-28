@@ -14,8 +14,6 @@ internal const val READING_PART_SEPARATOR = "\n"
 internal fun ReadingTextMatch.textOffset(paragraph: ReadingParagraph, settings: ReaderSettings): Int =
     paragraphPartStarts(paragraph, settings).getOrElse(part) { 0 } + settings.resolvedIndentSize + start
 
-internal fun readerPartFontSize(settings: ReaderSettings, secondary: Boolean): Float = settings.fontSize - if(secondary) 1f else 0f
-
 /** 从当前搜索命中继续，或从长段落中实际可见的字符位置开始。 */
 internal fun nextReadingMatchIndex(matches: List<ReadingTextMatch>, current: ReadingTextMatch?, direction: Int,
     paragraph: Int, offset: Int, textOffset: (ReadingTextMatch) -> Int): Int {
@@ -73,7 +71,7 @@ internal fun paragraphPartStarts(paragraph: ReadingParagraph, settings: ReaderSe
 internal data class ReadingAnchorLine(val start: Int, val end: Int, val top: Int)
 /** 用已测量的行在字符偏移与纵向像素间转换；按文本顺序合并各片段后进行二分定位。 */
 internal data class ParagraphScrollLayout(val parts: Map<Int, List<ReadingAnchorLine>> = emptyMap()) {
-    private val lines = parts.toSortedMap().values.flatten()
+    private val lines = if(parts.size <= 1) parts.values.firstOrNull().orEmpty() else parts.toSortedMap().values.flatten()
     private inline fun lastBefore(value: Int, coordinate: (ReadingAnchorLine) -> Int): ReadingAnchorLine? {
         var low = 0
         var high = lines.size

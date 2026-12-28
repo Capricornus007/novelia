@@ -7,6 +7,7 @@ import cc.novelia.app.ui.components.base.AppButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ import cc.novelia.app.ui.i18n.Text
                 AppTextField(intro, { intro = it }, label = { Text("中文简介") }, minLines = 8, modifier = Modifier.fillMaxWidth())
                 AppTextField(linked, { linked = it }, label = { Text("关联文库 ID（可留空）") }, modifier = Modifier.fillMaxWidth())
                 AppButton(onClick = { c.action("书籍信息已保存") { saving = true; try {
+                    val editor = c.nav.currentBackStackEntry
                     val binding = c.session.capture()
                     val submittedLink = linked.trim()
                     c.api.updateWebBookText(ref, title, intro, binding)
@@ -46,7 +48,7 @@ import cc.novelia.app.ui.i18n.Text
                         val body = buildJsonObject { put("wenkuId", submittedLink) }
                         c.api.request("PUT", "novel/${ref.key}/wenku-id", body.toString(), binding = binding)
                     }
-                    c.back()
+                    if(editor != null && c.nav.currentBackStackEntry === editor) c.back()
                 } finally { saving = false } } }, enabled = !saving && title.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if(saving) "保存中…" else "保存到原站") }
             }
         }

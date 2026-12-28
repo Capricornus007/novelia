@@ -1,11 +1,13 @@
 package cc.novelia.app.ui.book
 
+import cc.novelia.app.data.model.translatedTitleLanguage
 import cc.novelia.app.ui.theme.appPanelShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import cc.novelia.app.data.model.WenkuVolume
 import cc.novelia.app.ui.account.ProfileDetailCard
-import cc.novelia.app.ui.account.ProfileSectionTitle
 import cc.novelia.app.ui.components.base.*
 import cc.novelia.app.ui.theme.appRoundedCornerShape
 import java.time.Instant
@@ -72,7 +73,7 @@ internal fun WenkuEditorPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             AppButton(onSave, enabled = canSave && !saving,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("wenku-save")) {
-                                if(saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                if(saving) AppLoadingIndicator(Modifier.size(18.dp))
                                 else Icon(Icons.Outlined.CloudUpload, null, Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(if(saving) "保存中…" else "保存到原站")
@@ -144,20 +145,25 @@ internal fun WenkuEditorVolumes(
     onRemove: (Int) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ProfileSectionTitle("出版分卷 · ${volumes.size}", "添加分卷", onAdd)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("出版分卷 · ${volumes.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            HelpButton("出版分卷说明", "可稍后补充分卷信息。导入日亚资料需使用原站扩展。")
+            AppTextButton(onClick = onAdd) {
+                Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                Text("添加分卷")
+            }
+        }
         ProfileDetailCard {
             if(volumes.isEmpty()) Column(Modifier.fillMaxWidth().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.AutoMirrored.Outlined.LibraryBooks, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("暂无出版分卷", style = MaterialTheme.typography.titleSmall)
-                Text("可添加已核实的卷名、ASIN 和出版信息，也可以稍后补充。",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else volumes.forEachIndexed { index, volume ->
                 if(index > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(volume.titleZh ?: volume.title, style = MaterialTheme.typography.titleSmall,
+                        Text(volume.titleZh ?: volume.title, language = translatedTitleLanguage(volume.titleZh), style = MaterialTheme.typography.titleSmall,
                             maxLines = 3, overflow = TextOverflow.Ellipsis)
                         Text(volume.asin, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -167,8 +173,6 @@ internal fun WenkuEditorVolumes(
                 }
             }
         }
-        Text("本页支持手动填写出版资料；日亚资料导入需使用原站扩展。", Modifier.padding(horizontal = 4.dp),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -203,10 +207,8 @@ internal fun WenkuVolumeEditorDialog(existing: WenkuVolume, onDismiss: () -> Uni
                     }
                     AppScrollColumn(modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
                         contentModifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("ASIN 和原文卷名为必填项，其余资料可稍后补充。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        WenkuEditorField(asin, { asin = it.trim() }, "ASIN", Modifier.testTag("wenku-volume-asin"), singleLine = true)
-                        WenkuEditorField(name, { name = it }, "原文卷名", Modifier.testTag("wenku-volume-title"))
+                        WenkuEditorField(asin, { asin = it.trim() }, "ASIN（必填）", Modifier.testTag("wenku-volume-asin"), singleLine = true)
+                        WenkuEditorField(name, { name = it }, "原文卷名（必填）", Modifier.testTag("wenku-volume-title"))
                         WenkuEditorField(translated, { translated = it }, "中文卷名")
                         WenkuEditorField(image, { image = it }, "封面链接", keyboardType = KeyboardType.Uri,
                             isError = invalidCover, hint = if(invalidCover) "请使用 HTTPS 链接" else "选填，支持 HTTPS 链接")

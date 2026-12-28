@@ -7,6 +7,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,7 +27,7 @@ import kotlin.math.roundToInt
 import cc.novelia.app.ui.i18n.Text
 import cc.novelia.app.ui.i18n.Icon
 
-@Composable internal fun ReaderDisplayPreferences(settings: ReaderSettings, onEditPreset: () -> Unit,
+@Composable internal fun ReaderNightPreferences(settings: ReaderSettings, onEditPreset: () -> Unit,
     onChange: (ReaderSettings) -> Unit) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         shape = appRoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface,
@@ -54,6 +55,9 @@ import cc.novelia.app.ui.i18n.Icon
             }
         }
     }
+}
+
+@Composable internal fun ReaderBrightnessPreferences(settings: ReaderSettings, onChange: (ReaderSettings) -> Unit) {
     ReaderPreferenceSection("屏幕亮度", if(settings.nightReading) "正在调整夜间亮度 · 自动保存到夜间预设" else "正在调整普通亮度 · 自动保存", Icons.Outlined.Brightness6) {
         val preview = LocalReaderBrightnessPreview.current
         val latestPreview by rememberUpdatedState(preview)

@@ -1,5 +1,6 @@
 package cc.novelia.app.ui.shelf
 
+import cc.novelia.app.data.model.displayLanguage
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -46,16 +47,28 @@ import cc.novelia.app.ui.theme.appControlShape
 import cc.novelia.app.ui.theme.appReducedMotion
 import cc.novelia.app.ui.theme.isMonochromeTheme
 
+internal val Position.continueChapterLabel: String
+    get() = title.ifBlank { chapterIndex?.let { "第 ${it + 1} 章" } ?: "已记录阅读位置" }
+
 @Composable internal fun ContinueReadingOverlay(
     target: Pair<BookCard, Position>?,
     onRead: (BookCard, Position) -> Unit,
     modifier: Modifier = Modifier,
     expanded: Boolean = true,
     tagPrefix: String = "shelf-continue",
+) = ContinueReadingOverlay(target?.let { (book, position) -> book to position.continueChapterLabel },
+    { target?.let { (book, position) -> onRead(book, position) } }, modifier, expanded, tagPrefix)
+
+@Composable internal fun ContinueReadingOverlay(
+    target: Pair<BookCard, String>?,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    expanded: Boolean,
+    tagPrefix: String,
 ) {
     if (appReducedMotion()) {
-        target?.let { (book, position) ->
-            ContinueReadingButton(book, position, { onRead(book, position) }, modifier, expanded, tagPrefix)
+        target?.let { (book, chapter) ->
+            ContinueReadingButton(book, chapter, onClick, modifier, expanded, tagPrefix)
         }
         return
     }
@@ -67,17 +80,16 @@ import cc.novelia.app.ui.theme.isMonochromeTheme
         enter = fadeIn(tween(AppMotion.Standard)) + scaleIn(tween(AppMotion.Standard), .9f, anchor),
         exit = fadeOut(tween(AppMotion.Exit)) + scaleOut(tween(AppMotion.Exit), .9f, anchor),
     ) {
-        (target ?: previous)?.let { (book, position) ->
-            ContinueReadingButton(book, position, { if (target != null) onRead(book, position) },
+        (target ?: previous)?.let { (book, chapter) ->
+            ContinueReadingButton(book, chapter, onClick,
                 expanded = expanded, tagPrefix = tagPrefix, enabled = target != null)
         }
     }
 }
 
-/** 续读目标沿用书架最近的本机位置；完整书名和章节仍保留在无障碍文本中。 */
 @Composable internal fun ContinueReadingButton(
     book: BookCard,
-    position: Position,
+    chapter: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     expanded: Boolean = true,
@@ -87,7 +99,6 @@ import cc.novelia.app.ui.theme.isMonochromeTheme
     val reducedMotion = appReducedMotion()
     val monochrome = isMonochromeTheme()
     val colors = MaterialTheme.colorScheme
-    val chapter = position.title.ifBlank { position.chapterIndex?.let { "第 ${it + 1} 章" } ?: "已记录阅读位置" }
     MotionContent(book.ref.key, modifier, animateInitial = false) {
         Surface(onClick = onClick, enabled = enabled, shape = appControlShape(DefaultShapes.medium),
             color = if(monochrome) colors.primary else colors.secondaryContainer,
@@ -111,7 +122,7 @@ import cc.novelia.app.ui.theme.isMonochromeTheme
     if(expanded) Column(Modifier.width(184.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("继续", Modifier.testTag("$tagPrefix-label"), style = MaterialTheme.typography.labelSmall)
-        Text(book.title, Modifier.testTag("$tagPrefix-title"), style = MaterialTheme.typography.labelLarge,
+        Text(book.title, Modifier.testTag("$tagPrefix-title"), language = book.displayLanguage, style = MaterialTheme.typography.labelLarge,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(chapter, Modifier.testTag("$tagPrefix-chapter"), style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = .8f),

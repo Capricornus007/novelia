@@ -7,14 +7,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.novelia.app.data.webdav.WebDavConfig
@@ -98,7 +97,7 @@ internal fun WebDavServerForm(
                             singleLine = true, enabled = !working, modifier = Modifier.fillMaxWidth())
                         AppTextField(
                             password, { password = it }, label = { Text("密码或应用授权码") },
-                            visualTransformation = if(passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            obscurePassword = !passwordVisible,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                             trailingIcon = { AppIconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !working) {
                                 Icon(if(passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if(passwordVisible) "隐藏密码" else "显示密码")

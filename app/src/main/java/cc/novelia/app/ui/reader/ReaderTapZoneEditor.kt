@@ -6,6 +6,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package cc.novelia.app.ui.reader
 
+import cc.novelia.app.ui.components.base.AppFilterChip
+
 import cc.novelia.app.ui.theme.DefaultShapes
 import cc.novelia.app.ui.theme.appControlShape
 import cc.novelia.app.ui.components.base.AppListItem
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VisibilityOff
+import cc.novelia.app.ui.components.base.AppText as Text
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -133,9 +136,9 @@ import cc.novelia.app.ui.i18n.localizedSemantics
             .onSizeChanged { bottomControlsHeight = with(density) { it.height.toDp() } }, color = controlsColor) {
             Column(Modifier.padding(horizontal = 8.dp)) {
                 FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(!double, { double = false }, label = { Text("单击") }, modifier = Modifier.testTag("tap-zone-single"),
+                    AppFilterChip(!double, { double = false }, label = { Text("单击") }, modifier = Modifier.testTag("tap-zone-single"),
                         shape = appControlShape(DefaultShapes.small))
-                    FilterChip(double, { double = true }, label = { Text("双击") }, modifier = Modifier.testTag("tap-zone-double"),
+                    AppFilterChip(double, { double = true }, label = { Text("双击") }, modifier = Modifier.testTag("tap-zone-double"),
                         shape = appControlShape(DefaultShapes.small))
                     AppTextButton(onClick = { individual = !individual }, modifier = Modifier.testTag("tap-zone-individual")) {
                         Text(if(individual) "合并区域" else "逐格编辑")

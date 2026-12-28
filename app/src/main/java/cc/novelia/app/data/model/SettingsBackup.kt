@@ -15,6 +15,8 @@ import kotlinx.serialization.Serializable
     val shelfGridStyle: ShelfGridStyle = ShelfGridStyle.Classic,
     val shelfTapToRead: Boolean = false,
     val rememberLastShelfFolder: Boolean = true,
+    val savedShelfFilters: List<SavedShelfFilter> = emptyList(),
+    val localFiltersInitialized: Boolean = false,
     val autoReadingStatus: Boolean = true,
     val edgeToolbar: EdgeToolbarSettings = EdgeToolbarSettings(),
     val hideUnavailableComments: Boolean = false,
@@ -25,10 +27,11 @@ import kotlinx.serialization.Serializable
     val themePresets: ThemePresets? = null,
     val readerThemePresets: Map<String, ReaderThemePalette>? = null,
     val squareCornerTargets: Set<SquareCornerTarget> = SquareCornerTarget.defaults,
+    val interfaceFonts: LanguageFonts? = null,
     val downloadConcurrency: Int = DEFAULT_DOWNLOAD_CONCURRENCY)
 
 internal fun LibraryState.settingsBackup() = SettingsBackup(
-    downloadConcurrency = downloadConcurrency,
+    interfaceFonts = interfaceFonts, downloadConcurrency = downloadConcurrency,
     readerThemePresets = readerThemePresets,
     squareCornerTargets = squareCornerTargets,
     reader = reader, theme = theme, themePresets = themePresets, reducedMotion = reducedMotion, squareCorners = squareCorners,
@@ -36,6 +39,8 @@ internal fun LibraryState.settingsBackup() = SettingsBackup(
     rememberSavedSearchPage = rememberSavedSearchPage, shelfGrid = shelfGrid, localFilesGrid = localFilesGrid,
     cloudShelfGrid = cloudShelfGrid, shelfGridDensity = shelfGridDensity, shelfGridStyle = shelfGridStyle,
     shelfTapToRead = shelfTapToRead, rememberLastShelfFolder = rememberLastShelfFolder,
+    localFiltersInitialized = localFiltersInitialized,
+    savedShelfFilters = savedShelfFilters.filter { it.conditions is LocalShelfFilter },
     autoReadingStatus = autoReadingStatus,
     edgeToolbar = edgeToolbar.normalized(), blockedBooks = blockedBooks,
     blockedTags = blockedTags, blockedAuthors = blockedAuthors, blockedUsers = blockedUsers, hideNovelComments = hideNovelComments,
@@ -50,9 +55,11 @@ internal fun LibraryState.settingsBackup() = SettingsBackup(
 )
 
 internal fun SettingsBackup.requireValid() {
+    savedShelfFilters.requireValidShelfFilters()
+    require(savedShelfFilters.all { it.conditions is LocalShelfFilter }) { "普通设置不支持导入账号筛选" }
     themePresets?.requireValid()
     readerThemePresets?.requireValidReaderThemes()
-    require(downloadConcurrency in DOWNLOAD_CONCURRENCY_RANGE && edgeToolbar.valid && version == 1 && theme in APP_THEME_MODES &&
+    require(interfaceFonts?.valid != false && downloadConcurrency in DOWNLOAD_CONCURRENCY_RANGE && edgeToolbar.valid && version == 1 && theme in APP_THEME_MODES &&
         (keywordLimit == null || keywordLimit > 0) && reader.modeConfigurations().all { r ->
             r.fontSize in ReaderSettings.FONT_SIZE_RANGE && r.lineHeight in ReaderSettings.LINE_HEIGHT_RANGE &&
                 r.paragraphSpacing in ReaderSettings.PARAGRAPH_SPACING_RANGE && r.width in 300f..900f &&
@@ -65,6 +72,7 @@ internal fun SettingsBackup.requireValid() {
 }
 
 internal fun SettingsBackup.applyTo(state: LibraryState): LibraryState = state.copy(
+    interfaceFonts = interfaceFonts ?: state.interfaceFonts,
     downloadConcurrency = downloadConcurrency.coerceIn(DOWNLOAD_CONCURRENCY_RANGE),
     readerThemePresets = readerThemePresets ?: state.readerThemePresets,
     squareCornerTargets = squareCornerTargets,
@@ -74,6 +82,8 @@ internal fun SettingsBackup.applyTo(state: LibraryState): LibraryState = state.c
     localFilesGrid = localFilesGrid, cloudShelfGrid = cloudShelfGrid, shelfGridDensity = shelfGridDensity, shelfGridStyle = shelfGridStyle,
     shelfTapToRead = shelfTapToRead,
     rememberLastShelfFolder = rememberLastShelfFolder,
+    localFiltersInitialized = state.localFiltersInitialized || localFiltersInitialized,
+    savedShelfFilters = state.mergeShelfFilters(savedShelfFilters),
     edgeToolbar = edgeToolbar, blockedBooks = blockedBooks,
     blockedTags = blockedTags, blockedAuthors = blockedAuthors, blockedUsers = blockedUsers, hideNovelComments = hideNovelComments,
     hideUnavailableComments = hideUnavailableComments, hideLocalFavorites = hideLocalFavorites, hideCloudFavorites = hideCloudFavorites,
