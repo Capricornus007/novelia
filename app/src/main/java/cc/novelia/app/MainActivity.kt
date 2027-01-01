@@ -419,7 +419,7 @@ LaunchedEffect(app) { app.store.persistenceError.filterNotNull().collect { notic
                         }
                     }
                 }
-                NoticeHost(notices, readerSettings)
+                NoticeHost(notices, readerSettings, bottomBarHeight = if (route in roots) navigationBarHeight else 0.dp)
                 }
                 }
                 }
