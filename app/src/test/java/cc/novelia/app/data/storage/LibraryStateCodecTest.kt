@@ -161,6 +161,26 @@ class LibraryStateCodecTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun orphanPayloadsAreBoundedInProtectedModeAndReclaimedAfterRecovery() {
+        val directory = Files.createTempDirectory("library-text-compaction").toFile()
+        try {
+            val codec = LibraryStateCodec(directory, { it.readText() }, { file, text -> file.writeText(text) })
+            var text = ""
+            repeat(30) { i ->
+                text = codec.encode(LibraryState(drafts = mapOf("draft" to "正文" + "字".repeat(300 + i))))
+                codec.committed(text)
+                codec.compact(2048L)
+                assertTrue("保护模式下历史载荷总量必须有上限", codec.orphanSize() <= 2048L)
+            }
+            val latest = LibraryState(drafts = mapOf("draft" to "正文" + "字".repeat(329)))
+            assertEquals(latest, codec.decode(text))
+            codec.committed(text)
+            codec.compact(0L)
+            assertEquals(0L, codec.orphanSize())
+            assertEquals(latest, codec.decode(text))
+        } finally { directory.deleteRecursively() }
+    }
+
     private fun parts(text: String) = appJson.parseToJsonElement(text).jsonObject.getValue("localLibraryParts")
         .jsonObject.mapValues { it.value.jsonPrimitive.content }
 }

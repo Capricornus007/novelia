@@ -128,13 +128,29 @@ internal class LibraryStateCodec(
         canCompact = true
     }
 
-    /** 主索引及最后良好副本都写入成功后调用，保留最近两次成功提交所引用的载荷。 */
-    fun compact() {
+    /** 主索引及最后良好副本都写入成功后调用，保留最近两次成功提交所引用的载荷。
+     *  保护模式下 maxOrphanBytes 限定可保留的旧载荷总量，避免历史快照无限增长。 */
+    fun compact(maxOrphanBytes: Long = 0L) {
         if(!canCompact) return
         val keep = committedHashes + previousCommittedHashes
-        directory.listFiles()?.filter { it.isFile && it.extension == "json" &&
-            HASH.matches(it.nameWithoutExtension) && it.nameWithoutExtension !in keep }?.forEach { it.delete() }
+        val orphans = directory.listFiles()?.filter { it.isFile && it.extension == "json" &&
+            HASH.matches(it.nameWithoutExtension) && it.nameWithoutExtension !in keep }
+            ?.sortedBy { it.lastModified() } ?: return
+        var used = orphans.sumOf { it.length() }
+        val budget = maxOrphanBytes.coerceAtLeast(0L)
+        for (file in orphans) {
+            if (used <= budget) break
+            if (file.delete()) used -= file.length()
+        }
         canCompact = false
+    }
+
+    /** 可被安全回收的旧分区载荷字节数，不含最近两次成功提交引用的文件。 */
+    fun orphanSize(): Long {
+        val keep = committedHashes + previousCommittedHashes
+        return directory.listFiles()?.filter { it.isFile && it.extension == "json" &&
+            HASH.matches(it.nameWithoutExtension) && it.nameWithoutExtension !in keep }
+            ?.sumOf { it.length() } ?: 0L
     }
 
     private fun file(hash: String): File {

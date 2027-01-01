@@ -85,8 +85,10 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     }).withMigratedReadingHistory().withStableFolderIds()
         .withMigratedDownloadLinks().withMountedVolumeReadingStatuses())
     private val mutableRecoveryIssue = MutableStateFlow(initial.issue)
-    // 损坏快照仍可能包含可恢复的引用，应保留其历史正文载荷。
-    private val preserveTextHistory = initial.issue != null || context.filesDir.listFiles().orEmpty().any { it.name.startsWith("library-damaged-") }
+    // 仅在主状态损坏、进入保护模式期间保留近期历史载荷；旧的 library-damaged-* 备份文件
+    // 不再无限期禁用压缩，避免每次保存都新增一个永不回收的哈希文件。
+    private val preserveTextHistory = initial.issue != null
+    private val protectedHistoryBytes = 64L * 1024 * 1024
     val recoveryIssue = mutableRecoveryIssue.asStateFlow()
     private data class Revision(val number: Long, val state: LibraryState)
     private var revision = 0L
@@ -231,7 +233,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
         catch (error: Exception) { stateFile.failWrite(output); throw error }
         stateCodec.committed(text)
         // 备用副本尽力写入，其失败不能把已成功提交的书库误报为失败。
-        runCatching { atomicText(lastGoodFile, text); if (!preserveTextHistory) stateCodec.compact() }
+        runCatching { atomicText(lastGoodFile, text); stateCodec.compact(if (preserveTextHistory) protectedHistoryBytes else 0L) }
     }
 
     /**
@@ -668,7 +670,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
     }
 
     fun cacheSize(): Long = synchronized(chapterLock) {
-        chapterIndex.size() + metadataCache.size()
+        chapterIndex.size() + metadataCache.size() + stateCodec.orphanSize()
     }
 
     /** 清除可重新获取的网络缓存，并取消旧代次请求；已导入的本地文档独立保存。 */
@@ -688,6 +690,7 @@ class LocalStore(val context: Context, private val syncDevicePreferences: () -> 
         chapterCatalog.clear()
         mutableChapterCacheRevision.value += 1
         clearChapterFreshness(this)
+        synchronized(diskLock) { stateCodec.compact(if (preserveTextHistory) protectedHistoryBytes else 0L) }
     }
 
     /** 在清理缓存所用的同一把锁内检查代次并写入，避免清理前的慢响应重新填回缓存。 */
